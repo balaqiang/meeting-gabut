@@ -39,7 +39,7 @@ Setelah variabel disimpan, pilih **Redeploy** atau jalankan `npx vercel --prod`.
 
 ## Menjalankan secara lokal
 
-Gunakan Node.js 24 dan jalankan `npm ci` lalu `npm run dev` dari folder proyek. Buka [localhost:3000](http://localhost:3000/). Tanpa variabel Firebase, ruang tersimpan di memori selama server berjalan. Maksimal delapan tamu termasuk penonton. Ruang kedaluwarsa sekitar sepuluh menit setelah ditinggal.
+Gunakan Node.js 24 dan jalankan `npm ci` lalu `npm run dev` dari folder proyek. Buka [localhost:3000](http://localhost:3000/). Tanpa variabel Firebase, ruang tersimpan di memori selama server berjalan. Maksimal sepuluh tamu termasuk penonton (batas per ruang bisa diatur `2–10`, dan `MAX_ROOMS` opsional untuk membatasi jumlah ruang lokal). Ruang kedaluwarsa sekitar sepuluh menit setelah ditinggal.
 
 Untuk Firebase lokal, salin [.env.example](./.env.example) menjadi `.env.local` di samping `package.json`. Isi empat nilai lalu jalankan ulang `npm run dev`. Tulis nilai kunci satu baris dengan `\n` di antara baris. File ini dibaca otomatis oleh `npm start`. Jangan unggah file tersebut.
 

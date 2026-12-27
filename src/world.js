@@ -109,17 +109,44 @@ export function world({change,moveProp,select,close}){
   }
   resize()
   window.addEventListener('resize',resize)
-  let pitch=-.18,look=null,tppDist=4
+  let fppPitch=-.12,tppPitch=-.26,look=null,tppDist=4.5,tppActualDist=4.5
+  function tppCameraPos(tx,ty,tz,yaw,tp,dist,downstairs){
+    const dx=-Math.sin(yaw)*Math.cos(tp)
+    const dy=-Math.sin(tp)
+    const dz=-Math.cos(yaw)*Math.cos(tp)
+    let d=dist
+    const minZ=downstairs?4.6:-4.15,maxZ=15.5
+    const minX=downstairs?-11.2:-6.7,maxX=13.2
+    if(dz< -1e-4)d=Math.min(d,Math.max(.5,(minZ-tz)/dz))
+    if(dz>1e-4)d=Math.min(d,Math.max(.5,(maxZ-tz)/dz))
+    if(dx< -1e-4)d=Math.min(d,Math.max(.5,(minX-tx)/dx))
+    if(dx>1e-4)d=Math.min(d,Math.max(.5,(maxX-tx)/dx))
+    d=clamp(d,.55,dist)
+    let cx=tx+dx*d,cy=ty+dy*d,cz=tz+dz*d
+    const minCamY=floorY(clamp(cx,-7.5,12.3),clamp(cz,-3.2,11.5))+.42
+    if(cy<minCamY)cy=minCamY
+    return {cx,cy,cz,d}
+  }
   function placeCamera(){
     const aspect=camera.aspect,portrait=aspect<.9
     const focus=props[chosen]||me||{x:0,z:0}
     const first=view===1,overhead=view===2,audience=view===3,free=view===4,tpp=view===5
-    const showWing=free||(!audience&&focus.x>4.8&&focus.z<=4.3)
+    let camHintX=focus.x
+    if(tpp&&me){
+      const baseY=floorY(me.x,me.z)
+      const tp=clamp(tppPitch,-.72,.18)
+      const ty=baseY+(me.sitting?1.95:1.82)
+      const pos=tppCameraPos(me.x,ty,me.z,me.a,tp,tppDist,isDownstairs(me.z))
+      camHintX=pos.cx
+    }
+    const showWing=free||(!audience&&focus.z<=4.3&&(focus.x>4.8||(tpp&&camHintX>5.8)))
     right.visible=!showWing
     top.visible=!free&&!overhead&&!first&&!tpp
     wing.visible=showWing
     hall.visible=first||tpp||free
+    camera.up.set(0,1,0)
     if(free){
+      camera.rotation.order='XYZ'
       orbit.update()
       camera.updateMatrixWorld()
       return
@@ -127,24 +154,25 @@ export function world({change,moveProp,select,close}){
     if((first||tpp)&&me){
       const baseY=floorY(me.x,me.z)
       if(first){
+        tppActualDist=tppDist
         const y=baseY+(me.sitting?2.05:1.93)
         camera.position.set(me.x,y,me.z)
         camera.rotation.order='YXZ'
-        camera.rotation.set(me.sitting?-.41:pitch,me.a+Math.PI,0)
+        camera.rotation.set(me.sitting?-.35:fppPitch,me.a+Math.PI,0)
         camera.fov=portrait?90:74
       }else{
-        const tp=clamp(pitch,-.78,.36)
-        const ty=baseY+(me.sitting?1.76:1.62)
-        const horiz=tppDist*Math.cos(tp)
-        const cx=clamp(me.x-Math.sin(me.a)*horiz,-11.4,13.3)
-        const cz=clamp(me.z-Math.cos(me.a)*horiz,-4.65,15.6)
-        const minCamY=floorY(clamp(cx,-7.5,12.3),clamp(cz,-3.2,11.5))+.38
-        const cy=Math.max(minCamY,ty-Math.sin(tp)*tppDist)
+        const tp=clamp(tppPitch,-.72,.18)
+        const ty=baseY+(me.sitting?1.95:1.82)
+        const {cx,cy,cz,d}=tppCameraPos(me.x,ty,me.z,me.a,tp,tppDist,isDownstairs(me.z))
+        tppActualDist=d
+        camera.rotation.order='XYZ'
         camera.position.set(cx,cy,cz)
-        camera.lookAt(me.x,ty,me.z)
-        camera.fov=portrait?68:54
+        camera.lookAt(me.x+Math.sin(me.a)*.75,ty,me.z+Math.cos(me.a)*.75)
+        camera.fov=portrait?72:60
       }
     }else{
+      tppActualDist=tppDist
+      camera.rotation.order='XYZ'
       const downMix=audience?0:clamp((focus.z-4.3)/1.7,0,1)
       const pan=audience?0:portrait?focus.x:Math.max(focus.x*clamp(1.24-aspect,0,.48),(focus.x-3.2)*1.19)
       const y=overhead?14:audience?3.4:T.MathUtils.lerp(5.15,3.95,downMix)
@@ -228,7 +256,8 @@ export function world({change,moveProp,select,close}){
         dot.className='dot';dot.style.background=costumes[user.color]
         tag.append(dot,name)
       }
-      actor.root.visible=!user.spectator&&!(local&&view===1)&&(wing.visible||user.x<=7.5)
+      const hideSelf=local&&(view===1||(view===5&&tppActualDist<1.1))
+      actor.root.visible=!user.spectator&&!hideSelf&&(wing.visible||user.x<=7.5)
       if(tag.dataset.name!==user.name)tag.dataset.name=user.name
       for(const k of ['x','z','a','pose','hold','sitting'])if(tag.dataset[k]!==String(user[k]))tag.dataset[k]=user[k]
 
@@ -280,7 +309,7 @@ export function world({change,moveProp,select,close}){
   canvas.addEventListener('wheel',e=>{
     if(view===5){
       e.preventDefault()
-      tppDist=clamp(tppDist+Math.sign(e.deltaY)*.35,2.2,6)
+      tppDist=clamp(tppDist+Math.sign(e.deltaY)*.35,2.6,6.5)
     }
   },{passive:false})
   function relocate(e){
@@ -291,7 +320,8 @@ export function world({change,moveProp,select,close}){
   canvas.onpointermove=e=>{
     if(look&&look.id===e.pointerId&&!me.sitting){
       me.a-=(e.clientX-look.x)*.006
-      pitch=clamp(pitch-(e.clientY-look.y)*.005,view===5?-.78:-1.26,view===5?.36:.95)
+      if(view===5)tppPitch=clamp(tppPitch-(e.clientY-look.y)*.005,-.72,.18)
+      else fppPitch=clamp(fppPitch-(e.clientY-look.y)*.005,-1.2,.9)
       look.x=e.clientX;look.y=e.clientY
       change()
     }else relocate(e)
@@ -321,9 +351,16 @@ export function world({change,moveProp,select,close}){
     camera(v){
       const prev=view
       const switchingPerspective=(prev===1&&v===5)||(prev===5&&v===1)
+      if(look){try{canvas.releasePointerCapture(look.id)}catch{}}
       view=v;look=drag=null
-      if(!switchingPerspective){target=null;route=[];keys.clear();pitch=v===5?-.24:-.18}
-      else pitch=clamp(pitch,v===5?-.78:-1.26,v===5?.36:.95)
+      if(!switchingPerspective){
+        target=null;route=[];keys.clear()
+        fppPitch=-.12;tppPitch=-.26
+      }else if(v===5){
+        tppPitch=-.26
+      }else{
+        fppPitch=-.12
+      }
       orbit.enabled=v===4
       canvas.style.cursor=v===4?'grab':(v===1||v===5)?'move':v===3?'default':'crosshair'
       if(v===4){

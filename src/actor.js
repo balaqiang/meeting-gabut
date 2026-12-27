@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {ball,box,tube,group,shadow,mesh,flat,paint,texture} from './shapes.js'
-import {costumes} from './shared.js'
+import {costumes,floorY} from './shared.js'
 
 const skin=['#ffb781','#b86c49','#f3ab78']
 const dark='#292033',pale='#fff2d5'
@@ -24,7 +24,7 @@ const fabrics=costumes.map(color=>new T.MeshStandardMaterial({
 export const angleDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a))
 
 export function performer(scene,user,local){
-  const root=group(scene,user.x,0,user.z)
+  const root=group(scene,user.x,floorY(user.x,user.z),user.z)
   root.name='actor'+user.slot
   root.rotation.y=user.a
   const shade=shadow(root,0,0,1.85,1.18)
@@ -120,6 +120,7 @@ export function performer(scene,user,local){
     const k=local?1:mix
     root.position.x+=(user.x-root.position.x)*k
     root.position.z+=(user.z-root.position.z)*k
+    root.position.y+=(floorY(root.position.x,root.position.z)-root.position.y)*k
     root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:mix)
     const travel=Math.hypot(root.position.x-lastX,root.position.z-lastZ)
     lastX=root.position.x;lastZ=root.position.z

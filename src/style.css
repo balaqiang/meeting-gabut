@@ -44,7 +44,7 @@ footer{bottom:var(--bottom);justify-content:space-between;align-items:flex-end}
 nav{display:flex;padding:7px;align-items:center;border-radius:23px;gap:4px}
 nav button{min-width:83px;min-height:65px;padding:7px 8px;flex-direction:column;font-size:12px;line-height:1.3;gap:6px;border-radius:16px}
 nav button svg{width:23px;height:23px}
-#wings{color:var(--gold);background:#ffce7812}
+#wings,#floor{color:var(--gold);background:#ffce7812}
 #backPlay{position:fixed;bottom:calc(var(--bottom) + 17px);left:calc(50% - 55px);transform:translateX(-50%)}
 .watch nav>*:not(#camera),.watch #touch{display:none}
 .watch .center{left:calc(50% + 88px)}
@@ -107,7 +107,7 @@ nav button.on{background:#ffda8a20}
 .actions{margin-top:15px}
 .actions button,.row button{flex:1;padding:0 9px}
 .danger{background:#ed777b;color:#280e1b}
-.swatches{justify-content:space-between;gap:5px}
+.swatches{flex-wrap:wrap;justify-content:flex-start;gap:8px}
 .swatches button{width:30px;max-width:30px;min-height:30px;background:var(--c);border-radius:50%;border:3px solid transparent;background-clip:padding-box}
 .swatches .selected{outline:2px solid var(--gold)}
 .hair button{font-size:12px}
@@ -115,6 +115,10 @@ nav button.on{background:#ffda8a20}
 .member b{flex:1}
 .member svg{width:16px}
 .member .dot{width:13px;height:13px}
+.limitRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px;margin:6px 0;border-top:var(--border);border-bottom:var(--border);font-size:13px}
+.stepper{display:flex;align-items:center;gap:8px}
+.stepper button{min-height:32px;width:32px;padding:0;border-radius:10px;font-size:16px}
+.stepper b{min-width:22px;text-align:center}
 .invitecode{font-size:24px;letter-spacing:4px;padding:11px 0}
 #error{color:#ffa6a8;font-size:13px}
 .manual{font-size:13px;line-height:1.5}

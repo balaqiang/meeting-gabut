@@ -1,9 +1,10 @@
 import {randomUUID} from 'node:crypto'
-import {LIMIT,costumes,gestures,furniture,position,guestName,distance,placement,seatPose,standPose,isTable} from './src/shared.js'
+import {LIMIT,costumes,gestures,furniture,position,playerPosition,guestName,distance,placement,seatPose,standPose,isTable,isDownstairs} from './src/shared.js'
 
 const validPosition = p=>[p?.x,p?.z,p?.a].every(Number.isFinite)
 const validIndex = (array,n)=>Number.isInteger(n)&&n>=0&&n<array.length
-const starts=[0,-1.7,1.7,-3.3,3.3,-1.6,1.6,0]
+const clampLimit = (n,min=2)=>Number.isInteger(n)?Math.min(LIMIT,Math.max(min,n)):LIMIT
+const starts=[0,-1.7,1.7,-3.3,3.3,-1.6,1.6,0,-3.2,3.2]
 
 function act(room,user,m,emit){
   const id=user.id
@@ -77,14 +78,19 @@ function act(room,user,m,emit){
   }else if(user.spectator){
     if(['sit','take','drop','prop'].includes(m.type))notice('Kembali ke panggung untuk menggunakan properti.')
   }else if(m.type==='sit'||m.type==='take'||m.type==='drop'){
+    if(isDownstairs(user.z))return notice('Naik ke panggung untuk menggunakan properti.')
     interact(m)
   }else if(m.type==='state' && validPosition(m)){
-    if(!user.sitting)Object.assign(user,position(m))
+    if(!user.sitting)Object.assign(user,playerPosition(m,user.hold))
     if(validIndex(gestures,m.pose))user.pose=m.pose
     if(validIndex(costumes,m.color))user.color=m.color
     if(validIndex([0,1,2],m.hair))user.hair=m.hair
     if(typeof m.name==='string')user.name=guestName(m.name)||user.name
     emit({type:'state',user},{except:id})
+  }else if(m.type==='limit' && Number.isInteger(m.limit)){
+    const min=Math.max(2,room.users.length)
+    room.limit=clampLimit(m.limit,min)
+    emit({type:'limit',limit:room.limit})
   }else if(m.type==='prop' && validPosition(m) && validIndex(room.props,m.index)){
     if(m.index>=4)return notice('Angkat benda ini untuk memindahkannya.')
     if(m.index===1 && seated())return notice('Bangku sedang ditempati.')
@@ -99,7 +105,8 @@ export function changeRoom(current,code,id,action,m){
   if(action==='create' && current)return {result:'collision'}
   if(!current && action!=='create')return {result:'missing'}
   const now=Date.now(),events=[]
-  const room=current||{users:[],props:structuredClone(furniture)}
+  const room=current||{users:[],props:structuredClone(furniture),limit:clampLimit(m?.limit)}
+  room.limit=clampLimit(room.limit)
   const emit=(packet,target={})=>events.push({packet,...target})
   // Expire abandoned guests if their instance shut down without a close event.
   room.users=room.users.filter(entry=>{
@@ -111,7 +118,7 @@ export function changeRoom(current,code,id,action,m){
   const entry=room.users.find(item=>item.user.id===id ||
     (joining && typeof m.token==='string' && item.token===m.token))
   if(joining){
-    if(!entry && room.users.length>=LIMIT)return {room,events,result:'full'}
+    if(!entry && room.users.length>=room.limit)return {room,events,result:'full'}
     if(entry){
       const prior=entry.user.id
       room.users.splice(room.users.indexOf(entry),1)
@@ -123,7 +130,7 @@ export function changeRoom(current,code,id,action,m){
     const user={id,slot,x:starts[slot],z:slot<5?0.65:2.2,a:0,pose:0,color:slot,hair:slot%3,name:'Tamu '+(slot+1),hold:-1,sitting:false,spectator:false}
     const token=randomUUID()
     room.users.push({user,token,seen:now})
-    emit({type:'welcome',code,user,users,props:room.props,token},{to:id})
+    emit({type:'welcome',code,user,users,props:room.props,token,limit:room.limit},{to:id})
     emit({type:'entered',user},{except:id})
   }else if(!entry){
     return {room,events,result:'missing'}

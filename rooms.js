@@ -56,7 +56,7 @@ export function attachRooms(server){
         const result=await db.update(code,r=>changeRoom(r,code,id,action,m))
         if(result==='collision')return join(db,m)
         if(result!=='ok'){
-          const message=result==='full'?'Ruang sudah penuh.':'Ruang tidak ditemukan. Periksa kode ruang.'
+          const message=result==='full'?'Ruang sudah penuh.':result==='room-limit'?'Jumlah ruang aktif sudah mencapai batas maksimum.':'Ruang tidak ditemukan. Periksa kode ruang.'
           return send(ws,{type:'error',message})
         }
         const old=room

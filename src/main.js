@@ -1,15 +1,16 @@
 import './style.css'
-import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight} from 'lucide'
+import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight} from 'lucide'
 import {world} from './world.js'
-import {costumes,gestures,furniture,guestName,LIMIT,placement,tables} from './shared.js'
+import {costumes,gestures,furniture,guestName,LIMIT,placement,tables,isDownstairs} from './shared.js'
 
 const $=s=>document.querySelector(s)
-const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight}
+const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight}
+const isSpectator=v=>v===3||v===4
 const icon=name=>createElement(icons[name],{'aria-hidden':'true'}).outerHTML
 for(const el of document.querySelectorAll('[data-i]'))el.outerHTML=icon(el.dataset.i)
 const defaultHints=$('#hints').innerHTML
 const panel=$('#panel'),modal=$('#modal'),action=$('#action')
-let active='',socket,room='',me,dirty=false,retry,toastTimer,chosen=-1,camera=0,profile,connected=false
+let active='',socket,room='',roomLimit=LIMIT,me,dirty=false,retry,toastTimer,chosen=-1,camera=0,profile,connected=false
 const send=msg=>{if(socket?.readyState===1)socket.send(JSON.stringify(msg))}
 function notify(text){
   clearTimeout(toastTimer)
@@ -56,7 +57,7 @@ function connect(code=''){
         const previous=me
         delay=800;token=m.token
         connected=true
-        me=m.user;room=m.code;chosen=-1
+        me=m.user;room=m.code;roomLimit=m.limit||LIMIT;chosen=-1
         $('#pose').classList.remove('selected')
         dirty=false;changedProps.clear()
         if(resume){
@@ -108,6 +109,12 @@ function connect(code=''){
         if(updateList)members()
         break
       }
+      case 'limit':
+        roomLimit=m.limit||LIMIT
+        members()
+        if(active==='rooms')controls.rooms()
+        notify('Batas pemain ruang diubah menjadi '+roomLimit)
+        break
       case 'prop': if(!changedProps.has(m.index))Object.assign(sim.props[m.index],m.prop);break
       case 'notice': notify(m.message);break
       case 'error':
@@ -125,17 +132,21 @@ function connect(code=''){
     delay=Math.min(delay*2,15000)
   }
 }
-function switchRoom(code=''){
+function switchRoom(code='',limit){
   if(code&&code===room&&connected){modal.close();hide();return}
-  if(socket?.readyState===1)send({type:'join',code})
+  if(socket?.readyState===1)send({type:'join',code,limit})
   else connect(code)
 }
 function members(){
-  $('#count').textContent=sim.actors.size
+  $('#count').textContent=sim.actors.size+'/'+roomLimit
   if(active!=='users')return
-  show('users','Pemain · '+sim.actors.size+' / '+LIMIT,Array.from(sim.actors.values(),({user,local})=>
+  const minLimit=Math.max(2,sim.actors.size)
+  show('users','Pemain · '+sim.actors.size+' / '+roomLimit,Array.from(sim.actors.values(),({user,local})=>
     '<div class="member"><span class="dot" style="background:'+costumes[user.color]+'"></span><b>'+user.name+(local?' (kamu)':'')+'</b>'+(user.spectator?'Penonton':'Pemain')+'</div>').join('')+
+    '<div class="limitRow"><span>Maks. pemain ruang</span><div class="stepper"><button type="button" class="soft" id="limitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="limitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div>'+
     '<button class="gold wide" id="more">'+icon('UserRoundPlus')+'Undang pemain</button>')
+  $('#limitDec').onclick=()=>{if(roomLimit>minLimit)send({type:'limit',limit:roomLimit-1})}
+  $('#limitInc').onclick=()=>{if(roomLimit<LIMIT)send({type:'limit',limit:roomLimit+1})}
   $('#more').onclick=invite
 }
 function hide(){
@@ -216,16 +227,16 @@ function gesture(i){
 function select(i){
   if(i>=4){
     hide()
-    if(distance(i)>2.15){
+    if(distance(i)>2.15||isDownstairs(me.z)){
       if(me.sitting)return notify('Berdiri dahulu untuk mendekati barang.')
       const prop=sim.props[i]
-      if(camera===1)setView(0)
+      if(camera===1||camera===5)setView(0)
       sim.go(prop.x,prop.z+(prop.z>1.8?-1.4:1.4))
       return notify('Menuju '+prop.name.toLowerCase())
     }
     return take(i)
   }
-  if(camera===1)setView(0)
+  if(camera===1||camera===5)setView(0)
   show('move',furniture[i].name,'<p>Geser atau ketuk lantai untuk memindahkan.</p><div class="row"><button class="soft" id="rotate">'+icon('RotateCw')+'Putar</button><button class="gold" id="done">Selesai</button></div>')
   chosen=i;sim.choose(i)
   $('#rotate').onclick=()=>moveProp(i,{...sim.props[i],a:sim.props[i].a+Math.PI/4})
@@ -253,8 +264,11 @@ function avatar(){
 }
 const controls={
   rooms(){
-    show('rooms','Ruang latihan','<button class="option" id="create">'+icon('Plus')+'Buat ruang baru</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
-    $('#create').onclick=()=>switchRoom()
+    const minLimit=Math.max(2,sim.actors.size)
+    show('rooms','Ruang latihan','<div class="limitRow"><span>Maks. pemain ruang ini</span><div class="stepper"><button type="button" class="soft" id="roomLimitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="roomLimitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div><button class="option" id="create">'+icon('Plus')+'Buat ruang baru</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
+    $('#roomLimitDec').onclick=()=>{if(roomLimit>minLimit)send({type:'limit',limit:roomLimit-1})}
+    $('#roomLimitInc').onclick=()=>{if(roomLimit<LIMIT)send({type:'limit',limit:roomLimit+1})}
+    $('#create').onclick=()=>switchRoom('',roomLimit)
     $('#join').onclick=joinDialog
   },
   users(){hide();active='users';members()},
@@ -268,9 +282,19 @@ const controls={
   },
   camera(){
     show('camera','Sudut kamera','')
-    options(['Panggung','POV pemain','Dari atas','Penonton','Kamera bebas'],camera,setView)
-    panel.querySelectorAll('.option').forEach((b,i)=>b.dataset.view=i)
-    panel.insertAdjacentHTML('beforeend','<p>Penonton dan kamera bebas menyembunyikan karaktermu dan melepaskan barang.</p>')
+    const views=[
+      [0,'Panggung'],
+      [1,'FPP (Orang pertama)','V'],
+      [5,'TPP (Orang ketiga)','V'],
+      [2,'Dari atas'],
+      [3,'Penonton'],
+      [4,'Kamera bebas']
+    ]
+    panel.insertAdjacentHTML('beforeend',views.map(([v,label,key])=>
+      '<button class="option '+(v===camera?'selected':'')+'" data-view="'+v+'">'+label+(key?'<kbd>'+key+'</kbd>':v===camera?'<span class="end">'+icon('Check')+'</span>':'')+'</button>'
+    ).join(''))
+    panel.querySelectorAll('.option').forEach(b=>b.onclick=()=>setView(+b.dataset.view))
+    panel.insertAdjacentHTML('beforeend','<p>Tekan <b>V</b> untuk ganti cepat antara FPP dan TPP. Penonton dan kamera bebas menyembunyikan karaktermu.</p>')
   }
 }
 for(const [key,fn] of Object.entries(controls))$('#'+key).onclick=()=>{if(connected)active===key?hide():fn()}
@@ -278,8 +302,8 @@ $('#copy').onclick=()=>copy(room)
 $('#invite').onclick=invite
 function setView(i){
   hide()
-  const spectate=i>=3
-  if(spectate!==!!me.spectator||spectate!==(camera>=3)){
+  const spectate=isSpectator(i)
+  if(spectate!==!!me.spectator||spectate!==isSpectator(camera)){
     flush()
     send({type:'spectate',value:spectate})
   }
@@ -287,16 +311,32 @@ function setView(i){
   document.body.dataset.view=i
   document.body.classList.toggle('watch',spectate)
   $('#backPlay').hidden=!spectate
-  $('#hints').innerHTML=i===4?'Seret untuk memutar · Gulir untuk zoom · Seret kanan untuk geser':i===3?'Kursi penonton':i===1?'WASD untuk jalan · Seret untuk melihat':defaultHints
+  $('#hints').innerHTML=i===4?'<span>Seret untuk memutar · Gulir untuk zoom · Seret kanan untuk geser</span>':i===3?'<span>Kursi penonton</span>':i===1?'<span>FPP · WASD jalan · Seret untuk lihat</span><span><kbd>V</kbd> ke TPP</span><span><kbd>G</kbd> Lantai</span>':i===5?'<span>TPP · WASD jalan · Seret putar · Gulir zoom</span><span><kbd>V</kbd> ke FPP</span><span><kbd>G</kbd> Lantai</span>':defaultHints
   if(i===4)notify('Seret untuk memutar. Gunakan dua jari atau roda mouse untuk zoom.')
-  if(i===1)notify('Seret untuk melihat sekeliling')
+  if(i===1)notify('Mode FPP (Orang pertama) · Tekan V untuk TPP')
+  if(i===5)notify('Mode TPP (Orang ketiga) · Tekan V untuk FPP')
 }
 $('#backPlay').onclick=()=>setView(0)
+function toggleFloor(){
+  if(!connected)return
+  if(me.sitting)return notify('Berdiri dahulu untuk berpindah lantai.')
+  if(me.hold>=0)return notify('Letakkan barang sebelum berpindah lantai.')
+  hide()
+  const down=isDownstairs(me.z)
+  if(down){
+    sim.go(0,1.4)
+    notify('Naik ke panggung')
+  }else{
+    sim.go(0,6.8)
+    notify('Turun ke lantai bawah')
+  }
+}
+$('#floor').onclick=toggleFloor
 $('#wings').onclick=()=>{
   if(!connected||me.sitting)return notify('Berdiri dahulu untuk berjalan.')
   hide()
-  if(camera===1)setView(0)
-  const back=me.x>7.5
+  if(camera===1||camera===5)setView(0)
+  const back=me.x>7.5&&!isDownstairs(me.z)
   sim.go(back?2.1:8.55,1.32)
   notify(back?'Menuju panggung':'Menuju area samping')
 }
@@ -318,8 +358,8 @@ $('#leave').onclick=()=>{
 }
 $('#guide').onclick=()=>{
   dialog('Panduan latihan','<div class="manual">'+[
-    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gestur / netral','1–6 / 0'],['Kamera / peran','K']
-  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Dekati meja untuk melihat tombol aksi. Hijau berarti barang bisa ditaruh. Dekatkan laptop ke meja agar menempel.</p><p>Tombol Samping membawamu ke tiga meja cadangan. Di ponsel, pakai joystick dan tombol putar. Ketuk kode ruang untuk membuat atau bergabung ke ruang lain.</p>')
+    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gestur / netral','1–6 / 0'],['Kamera / peran','K']
+  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Gunakan tangga di sisi kiri/kanan depan panggung atau tekan <b>G</b> untuk turun ke lantai bawah di depan panggung. Tekan <b>V</b> kapan saja untuk beralih antara mode FPP dan TPP.</p><p>Dekati meja untuk melihat tombol aksi. Hijau berarti barang bisa ditaruh. Dekatkan laptop ke meja agar menempel.</p>')
 }
 const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
 function nearestTable(){
@@ -331,23 +371,28 @@ function take(index){
 }
 function interact(k){
   if(!connected)return
+  if(k==='g'){toggleFloor();return}
   if(k==='f'){flush();send({type:'sit'});return}
   const table=nearestTable()
   take(k==='l'||(distance(table)>2.15&&distance(5)<=2.15)?5:table)
 }
-let previous='',wing
+let previous='',wing,downState
 setInterval(()=>{
   const actions=[]
-  if(connected&&wing!==(me.x>7.5)){
-    wing=me.x>7.5
+  if(connected&&wing!==(me.x>7.5&&!isDownstairs(me.z))){
+    wing=me.x>7.5&&!isDownstairs(me.z)
     $('#wings').innerHTML=icon(wing?'ArrowLeftFromLine':'ArrowRightFromLine')+'<span>'+(wing?'Panggung':'Samping')+'</span>'
   }
-  if(connected&&!active&&!modal.open&&camera<3&&!me.spectator){
+  if(connected&&downState!==isDownstairs(me.z)){
+    downState=isDownstairs(me.z)
+    $('#floor').innerHTML=icon(downState?'ArrowUpFromLine':'ArrowDownFromLine')+'<span>'+(downState?'Lt. Atas':'Lt. Bawah')+'</span>'
+  }
+  if(connected&&!active&&!modal.open&&!isSpectator(camera)&&!me.spectator){
     if(me.sitting)actions.push(['f','Berdiri'])
     else if(me.hold>=0){
       const p=placement(me,sim.props,me.hold)
       actions.push(['e',p.valid?(p.onTable?'Taruh di meja':'Letakkan '+furniture[me.hold].name.toLowerCase()):'Posisi tidak pas'])
-    }else{
+    }else if(!isDownstairs(me.z)){
       const table=nearestTable()
       if(distance(table)<=2.15)actions.push(['e','Bawa '+furniture[table].name.toLowerCase()])
       if(distance(5)<=2.15)actions.push(['l','Bawa laptop'])
@@ -364,7 +409,9 @@ window.onkeydown=e=>{
   if(key==='escape'){hide();return}
   if(e.repeat)return
   if(key==='k')return controls.camera()
-  if(camera>=3||me.spectator)return
+  if(key==='v')return setView(camera===1?5:1)
+  if(isSpectator(camera)||me.spectator)return
+  if(key==='g')return toggleFloor()
   if(['e','l','f'].includes(key))interact(key)
   else if(/^[0-6]$/.test(key))gesture(+key)
   else sim.keys.add(key)

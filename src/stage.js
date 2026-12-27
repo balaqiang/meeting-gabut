@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {group,mesh,plane,tube,put,box,line,ball,flat,glow,shadow,texture,batch} from './shapes.js'
+import {LOWER_Y} from './shared.js'
 
 const pi=Math.PI, gold='#e8ab51', brass='#ab6634', wood='#87402c'
 let seed=125
@@ -46,18 +47,81 @@ function floor(p){
   }
   for(let i=-8;i<=8;i++){
     const x=i*.92
+    if(Math.abs(x)>=4.45&&Math.abs(x)<=6.15)continue
     tube(p,brass,x,-.43,4.327,.116,.116,.064).rotation.x=pi/2
     ball(p,flatBulb,x,-.43,4.39,.076,.076,.038)
     glow(p,x,-.43,4.47,.77,.77,'#ff9736',.7)
   }
-  for(let row=0;row<3;row++){
-    for(let i=-8;i<=8;i++){
-      const x=(i+.5*(row%2))*1.07
-      const seat=group(p,x,-1.14+.18*row+.016*x*x,5.63+row*1.05-.017*x*x)
-      seat.rotation.y=x*.053
-      box(seat,'#360e20',0,0,0,1,1.12,.29,.144)
-      box(seat,'#57122a',0,.032,.064,.95,1.094,.185,.092)
+  // Lower floor deck right below the raised stage (y = LOWER_Y = -1.83).
+  const lowerMap=texture(2048,1024,(c,w,h)=>{
+    c.fillStyle='#2a1524';c.fillRect(0,0,w,h)
+    for(let j=0;j<16;j++){
+      let x=-rand()*420
+      const y=j*h/16
+      while(x<w){
+        const l=280+rand()*220
+        c.fillStyle='hsl('+(338+rand()*10)+' 34% '+(17+rand()*5)+'%)'
+        c.fillRect(x,y,l-2,h/16-2)
+        c.fillStyle='#ffca8618';c.fillRect(x,y,l-1,2)
+        x+=l
+      }
     }
+    // Warm crimson carpet runner across the lower floor promenade & center aisle.
+    c.fillStyle='#5c162d'
+    c.fillRect(w*.12,h*.14,w*.76,h*.66)
+    c.strokeStyle='#e8ab51aa';c.lineWidth=10
+    c.strokeRect(w*.12+12,h*.14+12,w*.76-24,h*.66-24)
+    c.fillStyle='#6e1c36'
+    c.fillRect(w*.42,h*.68,w*.16,h*.32)
+    c.strokeStyle='#e8ab5199';c.lineWidth=6
+    c.strokeRect(w*.42+8,h*.68,w*.16-16,h*.32)
+    for(const [x,y,r] of [[w*.5,h*.28,420],[w*.22,h*.35,280],[w*.78,h*.35,280]]){
+      const spot=c.createRadialGradient(x,y,0,x,y,r)
+      spot.addColorStop(0,'#ffcf8538');spot.addColorStop(.7,'#e07b3918');spot.addColorStop(1,'#14081900')
+      c.fillStyle=spot;c.fillRect(x-r,y-r,r*2,r*2)
+    }
+  })
+  plane(p,flat('white',{map:lowerMap}),0,LOWER_Y+.008,7.25,19,5.9).rotation.x=-pi/2
+  box(p,'#3a192a',0,LOWER_Y-.13,7.25,19.4,.22,6.1)
+  // Left & right staircases connecting the stage (y=0) and lower floor (y=LOWER_Y).
+  const steps=7
+  for(const s of [-1,1]){
+    const cx=s*5.3
+    for(let k=0;k<steps;k++){
+      const topY=-(k+1)*Math.abs(LOWER_Y)/steps
+      const h=topY-LOWER_Y
+      const z=4.3+(k+.5)*(1.7/steps)
+      box(p,'#481826',cx,LOWER_Y+h/2,z,1.54,Math.max(.08,h),1.7/steps+.02)
+      box(p,wood,cx,topY-.02,z,1.58,.055,1.7/steps+.03,.01)
+      box(p,gold,cx,topY+.008,z+.11,1.58,.024,.035)
+    }
+    for(const side of [-1,1]){
+      const rx=cx+side*.78
+      tube(p,brass,rx,.46,4.28,.038,.038,.94,10)
+      ball(p,gold,rx,.96,4.28,.065)
+      tube(p,brass,rx,LOWER_Y+.46,6.02,.038,.038,.94,10)
+      ball(p,gold,rx,LOWER_Y+.96,6.02,.065)
+      line(p,gold,[[rx,.92,4.28],[rx,LOWER_Y+.92,6.02]],.032)
+    }
+    glow(p,cx,LOWER_Y+.45,6.08,2.1,1.8,'#ffaa4e',.38)
+  }
+  // Decorative side lamps & velvet benches flanking the lower floor.
+  for(const s of [-1,1]){
+    const lx=s*8.35
+    tube(p,brass,lx,LOWER_Y+.08,6.6,.22,.3,.16,16)
+    tube(p,gold,lx,LOWER_Y+1.1,6.6,.034,.044,2.05,12)
+    tube(p,flat('#ffd68c'),lx,LOWER_Y+2.15,6.6,.26,.42,.52,20)
+    glow(p,lx,LOWER_Y+2.15,6.6,2.4,2.4,'#ff9b40',.44)
+    box(p,'#57122a',lx,LOWER_Y+.36,8.05,.62,.42,1.9,.08)
+    box(p,wood,lx,LOWER_Y+.14,8.05,.56,.26,1.82,.04)
+  }
+  // Low velvet & brass border separating lower floor from seating rows.
+  for(const s of [-1,1]){
+    for(const x of [s*1.55,s*4.8,s*8.05]){
+      tube(p,brass,x,LOWER_Y+.44,9.18,.035,.045,.88,10)
+      ball(p,gold,x,LOWER_Y+.9,9.18,.06)
+    }
+    line(p,'#9c2741',[[s*1.55,LOWER_Y+.72,9.18],[s*3.18,LOWER_Y+.54,9.18],[s*4.8,LOWER_Y+.72,9.18],[s*6.42,LOWER_Y+.54,9.18],[s*8.05,LOWER_Y+.72,9.18]],.03)
   }
 }
 const flatBulb=flat('#ffe4a2'), starMat=flat('#ffdc86')
@@ -166,20 +230,20 @@ function drapery(parent){
 }
 function auditorium(scene){
   const hall=group(scene)
-  box(hall,'#1e1124',0,-1.93,10,34,.2,14)
+  box(hall,'#1e1124',0,-1.97,10,34,.2,14)
   box(hall,'#231325',0,3.85,16.36,30,13,.32)
-  for(let row=3;row<10;row++){
+  for(let row=0;row<6;row++){
     for(let i=-8;i<=8;i++){
       const x=(i+.5*(row%2))*1.07
-      if(Math.abs(x)<.86)continue
-      const seat=group(hall,x,-1.14+.255*row+.009*x*x,5.63+row*1.05-.017*x*x)
+      if(Math.abs(x)<1.55)continue
+      const seat=group(hall,x,-1.18+.24*row+.009*x*x,10.2+row*1.05-.014*x*x)
       seat.rotation.y=x*.051
       box(seat,'#60152a',0,.27,0,.98,1.13,.24,.12)
       box(seat,'#9c2741',0,.29,-.096,.87,.97,.16,.079)
       box(seat,'#751631',0,-.089,-.29,.88,.158,.59,.077)
     }
-    box(hall,'#2e1428',0,.235*row-1.82,5.24+1.05*row,22,.32,1.05)
-    box(hall,brass,0,.235*row-1.71,4.69+1.05*row,1.1,.036,.036)
+    box(hall,'#2e1428',0,.22*row-1.82,9.8+1.05*row,22,.32,1.05)
+    box(hall,brass,0,.22*row-1.71,9.26+1.05*row,2.7,.036,.036)
   }
   for(let i=-5;i<=5;i++){
     box(hall,'#501328',i*2.3,4.52,16,2.21,8,.26)

@@ -3,16 +3,27 @@
 const ttl=600000
 export function memoryStore(deliver){
   const rooms=new Map()
+  const maxRooms=Math.max(0,Number.parseInt(process.env.MAX_ROOMS||'0',10)||0)
   const timer=setInterval(()=>{
     for(const [code,item] of rooms)if(item.until<Date.now())rooms.delete(code)
   },20000)
   timer.unref()
   return {
     update(code,mutate){
+      const now=Date.now()
       const current=rooms.get(code)
-      const change=mutate(current?.until>Date.now()?current.room:null)
+      const active=current?.until>now?current.room:null
+      if(!active && maxRooms>0){
+        let count=0
+        for(const [k,item] of rooms){
+          if(item.until<=now)rooms.delete(k)
+          else count++
+        }
+        if(count>=maxRooms)return 'room-limit'
+      }
+      const change=mutate(active)
       if(change.room){
-        rooms.set(code,{room:change.room,until:Date.now()+ttl})
+        rooms.set(code,{room:change.room,until:now+ttl})
         deliver(code,change.events)
       }
       return change.result

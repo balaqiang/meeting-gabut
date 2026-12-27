@@ -323,6 +323,7 @@ export function world({change,moveProp,dragState,select,close,onScore}){
   function add(user,local=false){
     if(local)me=user
     const actor=performer(scene,user,local)
+    actor.setAccent(VENUES[currentVenue].accent)
     const tag=document.createElement('div')
     tag.className='tag'+(local?' self':'')
     document.querySelector('#labels').append(tag)
@@ -347,6 +348,10 @@ export function world({change,moveProp,dragState,select,close,onScore}){
     const next=validVenue(venue)
     currentVenue=next
     stg.setVenue(next)
+    const accent=VENUES[next].accent
+    for(const {actor} of actors.values())actor.setAccent(accent)
+    marker.material.color.set(accent)
+    cursor.material.color.set(accent)
     velY=0;coyote=0
     if(me){
       me.y=floorY(me.x,me.z)
@@ -412,6 +417,19 @@ export function world({change,moveProp,dragState,select,close,onScore}){
     stg.wing.visible=showWing
     stg.hall.visible=first||tpp||free
     camera.up.set(0,1,0)
+    // Frame the actual performer in the area left clear by the wardrobe.
+    if(me&&document.body.dataset.panel==='avatar'){
+      const stacked=viewW<=680&&viewH>550
+      const y=(me.y||0)+(me.sitting?1.68:1.43)
+      const distance=4.6
+      camera.position.set(me.x+Math.sin(me.a)*distance,y+.56,me.z+Math.cos(me.a)*distance)
+      camera.lookAt(me.x,y,me.z)
+      camera.fov=stacked?100:53
+      camera.setViewOffset(viewW,viewH,stacked?0:Math.min(195,viewW*.23),stacked?viewH*.25:0,viewW,viewH)
+      camera.updateMatrixWorld()
+      return
+    }
+    if(camera.view?.enabled)camera.clearViewOffset()
     if(free){
       camera.rotation.order='XYZ'
       orbit.update()
@@ -610,7 +628,7 @@ export function world({change,moveProp,dragState,select,close,onScore}){
           tag.append(pEl)
         }
       }
-      const hideSelf=local&&(view===1||(view===5&&tppActualDist<1.1))
+      const hideSelf=local&&document.body.dataset.panel!=='avatar'&&(view===1||(view===5&&tppActualDist<1.1))
       actor.root.visible=!user.spectator&&!hideSelf&&(stg.wing.visible||actor.root.position.x<=7.5)
       if(entry.last.name!==user.name){entry.last.name=user.name;tag.dataset.name=user.name}
       for(const k of ['x','z','a','pose','hold','sitting','offline']){

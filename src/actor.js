@@ -460,6 +460,7 @@ export function performer(scene,user,local){
     }
   }
   return {root,update,
+    setAccent(color){ring?.material.color.set(color)},
     kick(lift=.45,tilt=.55){hitY=Math.max(hitY,lift);hitTilt=tilt},
     burn(kind='fireball',dur=2.5){burnKind=kind;burnTimer=Math.max(burnTimer,dur);hitY=Math.max(hitY,.55);hitTilt=kind==='thunder'?.25:-.6},
     spin(dur=1.4){spinTimer=Math.max(spinTimer,dur)},

@@ -83,7 +83,39 @@ function props(scene){
     const extra=desk.clone()
     scene.add(extra);models.push(extra)
   }
-  return models
+  // Recolor only furniture. Scenery shares cached paints, so isolate these
+  // materials once and let any newly spawned props inherit the same finish.
+  const palette={
+    '87402c':['#303d57','#413239'], 'db8947':['#c6deed','#eed5b5'],
+    'd48745':['#97c6d9','#ffc58c'], 'e8ab51':['#78ebff','#ffbd76'],
+    '206165':['#264464','#52343b'], '368587':['#5898bd','#ce7951'],
+    'bc5b39':['#c0d9e9','#dbc6ad'], 'da7747':['#557493','#814432'],
+    'ab6634':['#586c89','#7e5440'], 'ffd68c':['#b2f4ff','#ffdbad'],
+    'ff9b40':['#64d9ff','#ff934f'], 'ffaf49':['#76d5ff','#ffaa61'],
+    '84d4ee':['#81e7ff','#ffc38d'], '5993c3':['#3f82b8','#c26037']
+  }
+  const finishes=new Map()
+  for(const model of models)model.traverse(o=>{
+    if(!o.isMesh)return
+    const mat=o.material
+    const key=mat.color.getHexString()
+    if(!palette[key])return
+    if(!finishes.has(mat))finishes.set(mat,{material:mat.clone(),key})
+    o.material=finishes.get(mat).material
+  })
+  const lampLight=lamp.children.find(c=>c.isPointLight)
+  function tint(venue){
+    const n=venue==='moon'?0:venue==='mars'?1:-1
+    lampLight.color.set(['#8acfff','#ffba79'][n]||'#ffb863')
+    for(const {material,key} of finishes.values()){
+      material.color.set(palette[key][n]||'#'+key)
+      if(material.emissive&&key==='e8ab51'){
+        material.emissive.copy(material.color)
+        material.emissiveIntensity=n<0?0:.55
+      }
+    }
+  }
+  return {models,tint}
 }
 
 // ---------------------------------------------------------------------------
@@ -430,7 +462,8 @@ function buildMoon(scene,root){
   resetSeed(404)
   scene.background=new T.Color('#040610')
   scene.fog=new T.FogExp2('#070c1b',0.011)
-  root.add(new T.HemisphereLight('#c8e2ff','#2e354d',1.35))
+  root.add(new T.HemisphereLight('#dbeaff','#8495bd',1.48))
+  put(root,new T.DirectionalLight('#ffe5cf',.75),-2,3,8)
   put(root,new T.DirectionalLight('#e4f0ff',2.35),6,11,5)
   put(root,new T.DirectionalLight('#6eb4ff',1.45),-5,6,-6)
 
@@ -554,21 +587,36 @@ function buildMoon(scene,root){
   }
 
   // Glowing Planet Earth hanging in the lunar sky!
-  const earthMap=texture(512,512,(c,w,h)=>{
-    const g=c.createRadialGradient(w*.38,h*.36,20,w*.5,h*.5,w*.5)
-    g.addColorStop(0,'#4eb5ff');g.addColorStop(.55,'#1e64c8');g.addColorStop(1,'#091b48')
+  const earthMap=texture(1024,512,(c,w,h)=>{
+    const g=c.createLinearGradient(0,0,0,h)
+    for(const [f,color] of [[0,'#c2f2ff'],[.18,'#3564b3'],[.52,'#198ed7'],[.86,'#1c528c'],[1,'#afd7ef']])g.addColorStop(f,color)
     c.fillStyle=g;c.fillRect(0,0,w,h)
-    c.fillStyle='#4bc97c'
-    for(const [cx,cy,rx,ry,rot] of [[180,210,95,55,.4],[335,295,88,65,-.3],[265,125,70,35,.2],[150,355,62,40,-.4]]){
-      c.save();c.translate(cx,cy);c.rotate(rot);c.beginPath();c.ellipse(0,0,rx,ry,0,0,2*pi);c.fill();c.restore()
+    // Simplified equirectangular coastlines, with Indonesia in the foreground.
+    function land(points){
+      c.beginPath()
+      points.forEach(([x,y])=>c.lineTo((x+180)/360*w,(90-y)/180*h))
+      c.closePath();c.stroke();c.fill()
     }
-    c.fillStyle='rgba(255,255,255,0.42)'
-    for(let i=0;i<16;i++){
-      c.beginPath();c.ellipse(rand()*w,rand()*h,30+rand()*70,7+rand()*14,rand()*.5-.25,0,2*pi);c.fill()
+    c.strokeStyle='#7de5d9';c.lineWidth=4;c.lineJoin='round';c.fillStyle='#50b797'
+    land([[-9,36],[-5,47],[10,56],[5,60],[28,72],[48,68],[60,73],[98,75],[110,70],[144,71],[170,66],[158,59],[164,49],[143,55],[137,45],[121,39],[122,30],[110,21],[107,10],[100,15],[101,3],[95,14],[90,22],[81,16],[77,6],[68,22],[58,26],[45,14],[32,31],[20,41],[12,43],[1,38]])
+    land([[-16,16],[-5,35],[16,32],[29,31],[41,12],[51,11],[41,-5],[36,-23],[18,-35],[10,-17],[9,2],[-10,5]])
+    land([[112,-22],[125,-14],[130,-15],[134,-11],[142,-16],[144,-12],[154,-28],[149,-37],[138,-33],[130,-31],[116,-35]])
+    land([[-163,65],[-129,69],[-90,72],[-58,59],[-77,30],[-85,22],[-83,10],[-108,23],[-126,48],[-149,55]])
+    land([[-80,10],[-63,8],[-52,-2],[-37,-7],[-49,-29],[-68,-53],[-73,-20],[-82,-6]])
+    land([[-93,76],[-41,83],[-21,71],[-48,61]])
+    for(const [x,y,r] of [[99,0,5],[110,-7,4],[114,0,6],[122,-2,3],[138,-5,5],[146,-6,4],[122,11,3],[139,38,3],[172,-42,3]]){
+      land([[x-r,y+2],[x+1,y+r*.7],[x+r,y-1],[x+2,y-r*.65]])
+    }
+    c.fillStyle='#e4fbff8f'
+    for(let i=0;i<58;i++){
+      const x=rand()*w,y=rand()*h
+      for(let j=0;j<5;j++){
+        c.beginPath();c.ellipse(x+j*11,y+Math.sin(j+i)*4,4+rand()*14,1+rand()*3,.1,0,pi*2);c.fill()
+      }
     }
   })
-  const earth=mesh(root,new T.SphereGeometry(1.38,28,20),flat('white',{map:earthMap}),-3.1,4.65,-4.25)
-  glow(root,-3.1,4.65,-4.38,5.4,5.4,'#52b8ff',.48)
+  const earth=mesh(root,new T.SphereGeometry(1.26,48,32),new T.MeshStandardMaterial({map:earthMap,roughness:.68}),-2.93,4.29,-4.25)
+  glow(root,-2.93,4.29,-4.32,5.9,5.9,'#329eff',.62)
   // Distant bright sun pinprick on right side of sky
   ball(set,flat('#fffbe8'),4.8,5.1,-4.35,.24)
   glow(set,4.8,5.1,-4.42,2.6,2.6,'#d8eeff',.38)
@@ -655,7 +703,7 @@ function buildMoon(scene,root){
   return {
     right,top,wing,hall,
     update(t,dt){
-      earth.rotation.y=t*.06
+      earth.rotation.y=Math.PI+.38+Math.sin(t*.045)*.25
       const attr=dustGeo.attributes.position
       for(let i=0;i<count;i++){
         let y=attr.getY(i)+speeds[i]*dt
@@ -675,7 +723,8 @@ function buildMars(scene,root){
   resetSeed(777)
   scene.background=new T.Color('#3b160d')
   scene.fog=new T.FogExp2('#592214',0.021)
-  root.add(new T.HemisphereLight('#ffc499','#6e2614',1.42))
+  root.add(new T.HemisphereLight('#ffe3ce','#d19d96',1.36))
+  put(root,new T.DirectionalLight('#ffebd4',.68),-3,2,6)
   put(root,new T.DirectionalLight('#ffb87a',2.4),6,9,5)
   put(root,new T.DirectionalLight('#ff7c44',1.75),-5,5,-5)
 
@@ -767,22 +816,25 @@ function buildMars(scene,root){
   const marsSkyMap=texture(2048,1024,(c,w,h)=>{
     const g=c.createLinearGradient(0,0,0,h)
     g.addColorStop(0,'#2c100c')
-    g.addColorStop(.32,'#6b2718')
-    g.addColorStop(.68,'#b54c28')
-    g.addColorStop(1,'#e2834b')
+    g.addColorStop(.32,'#612537')
+    g.addColorStop(.68,'#dd6942')
+    g.addColorStop(1,'#ffc078')
     c.fillStyle=g;c.fillRect(0,0,w,h)
     // Hazy dusty Martian sun
-    const sun=c.createRadialGradient(w*.66,h*.36,12,w*.66,h*.36,360)
+    const sun=c.createRadialGradient(w*.625,h*.54,45,w*.625,h*.54,340)
     sun.addColorStop(0,'rgba(255,244,218,0.95)')
     sun.addColorStop(.16,'rgba(255,204,142,0.58)')
     sun.addColorStop(.52,'rgba(232,118,62,0.22)')
     sun.addColorStop(1,'rgba(181,76,40,0)')
     c.fillStyle=sun;c.fillRect(0,0,w,h)
+    c.fillStyle='#fff2c9'
+    c.beginPath();c.arc(w*.625,h*.54,57,0,2*pi);c.fill()
     // Dust haze bands
     for(let i=0;i<24;i++){
       const y=h*.38+rand()*h*.58
-      c.fillStyle='rgba(244,158,98,'+(0.04+rand()*.08)+')'
-      c.fillRect(0,y,w,10+rand()*34)
+      const band=c.createLinearGradient(0,y,0,y+31)
+      band.addColorStop(0,'#ffae7300');band.addColorStop(.45,'#ffae7311');band.addColorStop(1,'#ffae7300')
+      c.fillStyle=band;c.fillRect(0,y,w,31)
     }
     // Faint stars near upper zenith
     for(let i=0;i<160;i++){
@@ -801,14 +853,21 @@ function buildMars(scene,root){
   for(let j=0;j<3;j++){
     const shape=new T.Shape()
     shape.moveTo(-11,-.2)
-    const pts=[-11,-8.5,-7.2,-4.6,-3.2,-1.1,1.2,3.4,4.9,7.6,9.2,11]
-    for(let k=0;k<pts.length;k++){
-      const x=pts[k]
-      const plateau=(k%3===1||k%3===2)?1.45+.55*(2-j):.45+.32*(2-j)
-      shape.lineTo(x,plateau+rand()*.24)
+    const offset=j*.86
+    const base=.28+(2-j)*.42
+    for(const [x,width,height] of [[-11,3,1.3],[-7,2.1,1.1],[-4.2,1.1,1.45],[-2.4,1,.72],[.25,1.75,.39],[2.35,1.6,.7],[4.45,1,1.64],[6.1,2.4,1.22],[9.3,2,1.3]]){
+      const a=x+offset*.5,b=a+width
+      const y=base+height+rand()*.34
+      shape.lineTo(a,base)
+      shape.lineTo(a+width*.22,base+height*.36)
+      shape.lineTo(a+width*.28,y-.13)
+      shape.lineTo(a+width*.38,y)
+      shape.lineTo(b-width*.21,y-.04)
+      shape.lineTo(b-width*.18,base+height*.32)
+      shape.lineTo(b,base)
     }
-    shape.lineTo(11,-.2)
-    mesh(set,new T.ShapeGeometry(shape),flat(['#8f381e','#6b2615','#4a180d'][j]),0,-.48,-4.88+j*.16)
+    shape.lineTo(13,-.2)
+    mesh(set,new T.ShapeGeometry(shape),flat(['#b64f34','#80332b','#4b2030'][j]),0,-.48,-4.88+j*.16)
   }
 
   // Cute low-poly Mars Rover + Solar Array + Red Boulders on left flank (outside walkable bounds)
@@ -960,7 +1019,7 @@ function disposeGroup(obj){
 }
 
 export function stage(scene,initialVenue='theater'){
-  const models=props(scene)
+  const {models,tint}=props(scene)
   let venueRoot=null,currentVenue='',refs=null
 
   function setVenue(venueId){
@@ -971,6 +1030,7 @@ export function stage(scene,initialVenue='theater'){
       venueRoot.removeFromParent()
     }
     currentVenue=next
+    tint(next)
     venueRoot=group(scene)
     if(next==='moon')refs=buildMoon(scene,venueRoot)
     else if(next==='mars')refs=buildMars(scene,venueRoot)

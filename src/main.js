@@ -1,14 +1,16 @@
 import {Client} from 'colyseus.js'
-import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy,Moon,Flame,Sparkles} from 'lucide'
+import {createElement,Drama,UsersRound,Play,ArrowBigUp,Eye,Orbit,Focus,ScanEye,Table2,Sofa,LampFloor,Flower2,Laptop,Box,Clapperboard,Hand,Pointer,Smile,Frown,MoveHorizontal,PartyPopper,Dumbbell,Heart,Footprints,Brain,Activity,Sunrise,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy,Moon,Flame,Sparkles} from 'lucide'
 import {world} from './world.js'
 import {costumes,hairs,accessories,tones,gestures,furniture,guestName,LIMIT,MAX_STOOLS,MAX_LAPTOPS,VENUES,VENUE_IDS,validVenue,placement,tables,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs,floorY,easterEgg,EASTER_EGGS} from './shared.js'
 import {unlockAudio,isBgmMuted,setBgmMuted,playSfx} from './audio.js'
 
-const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy,Moon,Flame,Sparkles}
-const VENUE_ICON={theater:'Drama',moon:'Moon',mars:'Flame'}
+const icons={Drama,UsersRound,Play,ArrowBigUp,Eye,Orbit,Focus,ScanEye,Table2,Sofa,LampFloor,Flower2,Laptop,Box,Clapperboard,Hand,Pointer,Smile,Frown,MoveHorizontal,PartyPopper,Dumbbell,Heart,Footprints,Brain,Activity,Sunrise,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy,Moon,Flame,Sparkles}
+const VENUE_ICON={theater:'Drama',moon:'Moon',mars:'Orbit'}
 const pingClass=ms=>ms<85?'good':ms<170?'mid':'bad'
 const isSpectator=v=>v===3||v===4
 const icon=name=>createElement(icons[name],{'aria-hidden':'true'}).outerHTML
+const escapeText=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const gestureIcons=['PersonStanding','Hand','Pointer','Sparkles','ArrowDownFromLine','Frown','MoveHorizontal','Hand','Music','PartyPopper','Hand','Brain','Heart','Dumbbell','Footprints','Activity','Sunrise']
 const round3=n=>Math.round(n*1000)/1000
 
 function getPlayerId(){
@@ -47,9 +49,11 @@ export function initLakon(){
 
   function updateVenueBadge(){
     const info=VENUES[roomVenue]||VENUES.theater
+    document.body.dataset.venue=info.id
+    $('#jump').hidden=!info.canJump
     const el=$('#venueTag')
     if(el){
-      el.textContent=info.short
+      el.innerHTML=icon(VENUE_ICON[info.id])+info.short
       el.dataset.venue=info.id
     }
   }
@@ -75,6 +79,7 @@ export function initLakon(){
     const muted=isBgmMuted()
     $('#bgm').innerHTML=icon(muted?'VolumeX':'Music')
     $('#bgm').classList.toggle('muted',muted)
+    $('#bgm').setAttribute('aria-pressed',String(!muted))
     $('#bgm').title=muted?'Nyalakan musik latar (M)':'Matikan musik latar (M)'
     $('#bgm').setAttribute('aria-label',muted?'Nyalakan musik latar':'Matikan musik latar')
   }
@@ -86,6 +91,7 @@ export function initLakon(){
   }
   updateBgmButton()
   $('#bgm').onclick=toggleBgm
+  $('#jump').onclick=()=>{if(connected){hide();sim.jump()}}
   window.addEventListener('pointerdown',unlockAudio,{passive:true})
   window.addEventListener('keydown',unlockAudio,{passive:true})
 
@@ -238,8 +244,6 @@ export function initLakon(){
         members()
         sendPing()
         if(resume)notify('Terhubung kembali!')
-        else if(roomVenue==='moon')notify('Lokasi Bulan aktif! Tekan Spasi untuk loncat & melayang.')
-        else if(roomVenue==='mars')notify('Lokasi Mars aktif! Hati-hati badai debu Mars.')
         break
       }
       case 'entered':
@@ -304,7 +308,7 @@ export function initLakon(){
         sim.setVenue(roomVenue)
         updateHints()
         if(active==='rooms')controls.rooms()
-        notify('Lokasi teater diganti ke '+VENUES[roomVenue].name+(roomVenue==='moon'?' · Tekan Spasi untuk melayang!':''))
+        notify('Lokasi berganti ke '+VENUES[roomVenue].name)
         break
       case 'owner':
         ownerId=m.ownerId||''
@@ -450,7 +454,7 @@ export function initLakon(){
         if(!modal.open||!$('#error'))joinDialog()
         $('#error').textContent='Ruang tidak ditemukan atau penuh. Periksa kode ruang.'
       }else{
-        notify('Gagal terhubung ke server Colyseus. Mencoba lagi…')
+        notify('Belum terhubung ke ruang. Mencoba lagi…')
         scheduleReconnect('',opts.limit,opts.venue)
       }
     }
@@ -469,9 +473,9 @@ export function initLakon(){
     show('users','Pemain · '+sim.actors.size+' / '+roomLimit,Array.from(sim.actors.values(),({user,local})=>{
       const p=!user.offline&&Number.isFinite(user.ping)&&user.ping>0?'<span class="ping '+pingClass(user.ping)+'">'+Math.round(user.ping)+'ms</span>':''
       const crown=user.id===ownerId?'<span class="ownerBadge">Pemilik</span>':''
-      return '<div class="member'+(user.offline?' off':'')+'"><span class="dot" style="background:'+(user.offline?'#90909e':costumes[user.color%costumes.length])+'"></span><b>'+user.name+(local?' (kamu)':'')+crown+'</b><span class="mMeta">'+p+(user.offline?'Terputus':user.spectator?'Penonton':'Pemain')+'</span></div>'
+      return '<div class="member'+(user.offline?' off':'')+'"><span class="dot" style="background:'+(user.offline?'#90909e':costumes[user.color%costumes.length])+'"></span><b>'+escapeText(user.name)+(local?' (kamu)':'')+crown+'</b><span class="mMeta">'+p+(user.offline?'Terputus':user.spectator?'Penonton':'Pemain')+'</span></div>'
     }).join('')+
-      '<div class="limitRow"><span>Maks. pemain ruang</span><div class="stepper"><button type="button" class="soft" id="limitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="limitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div>'+
+      '<div class="limitRow"><span>Batas pemain</span><div class="stepper"><button type="button" class="soft" id="limitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="limitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div>'+
       '<button class="gold wide" id="more">'+icon('UserRoundPlus')+'Undang pemain</button>')
     $('#limitDec').onclick=()=>{if(roomLimit>minLimit)send({type:'limit',limit:roomLimit-1})}
     $('#limitInc').onclick=()=>{if(roomLimit<LIMIT)send({type:'limit',limit:roomLimit+1})}
@@ -479,26 +483,31 @@ export function initLakon(){
   }
 
   async function leaderboard(){
-    show('board','Papan Skor','<p>Memuat skor dari Supabase…</p>')
+    const summary='<div class="scoreSummary">'+icon('Trophy')+'<div>Skor sesi ini<strong>'+sessionScore+' poin</strong></div></div>'
+    show('board','Papan skor',summary+'<p>Memuat peringkat…</p>')
     try{
       const res=await fetch('/api/leaderboard')
+      if(!res.ok)throw new Error()
       const data=await res.json()
       if(active!=='board')return
-      if(!data.supabaseEnabled){
-        show('board','Papan Skor','<p>Skor sesi saat ini: <b>'+(baseScore+sessionScore)+'</b> poin.</p><p>Tambahkan <code>SUPABASE_URL</code> dan <code>SUPABASE_SERVICE_ROLE_KEY</code> di <code>.env.local</code> untuk menyimpan akun & skor ke Supabase (Singapura).</p>')
-        return
-      }
       const rows=(data.players||[]).map((p,i)=>
-        '<div class="member"><span class="dot" style="background:'+costumes[(p.color||0)%costumes.length]+'"></span><b>'+(i+1)+'. '+p.name+'</b><span>'+p.score+' pts</span></div>'
+        '<div class="member rank"><span class="place">'+(i+1)+'</span><b>'+escapeText(p.name)+'</b><strong>'+Number(p.score).toLocaleString('id-ID')+' poin</strong></div>'
       ).join('')
-      show('board','Papan Skor','<p>Skor sesi ini: <b>+'+sessionScore+'</b> (disimpan saat keluar ruang).</p>'+(rows||'<p>Belum ada skor tersimpan.</p>'))
+      show('board','Papan skor',summary+(data.supabaseEnabled?
+        '<p>Skor diperbarui setelah keluar ruang.</p>'+(rows||'<p>Belum ada skor tersimpan.</p>'):
+        '<p>Skor hanya tersedia selama sesi ini. Gunakan gestur dan properti untuk mengumpulkan poin.</p>'))
     }catch{
-      if(active==='board')show('board','Papan Skor','<p>Gagal memuat papan skor.</p>')
+      if(active==='board')show('board','Papan skor',summary+'<p>Peringkat belum tersedia. Coba lagi nanti.</p>')
     }
   }
 
   function hide(){
-    $('#'+(active||'panel'))?.classList.remove('on')
+    if(active){
+      const button=document.getElementById(active)
+      button?.classList.remove('on')
+      button?.setAttribute('aria-expanded','false')
+    }
+    delete document.body.dataset.panel
     panel.hidden=true;panel.replaceChildren();active=''
     if(chosen>=0){chosen=-1;sim.choose(-1)}
   }
@@ -506,16 +515,21 @@ export function initLakon(){
     return '<div class="head"><h2>'+title+'</h2>'+(exit?'<button aria-label="Tutup" class="close">'+icon('X')+'</button>':'')+'</div>'
   }
   function show(id,title,html){
+    const offset=active===id?panel.scrollTop:0
     if(active!==id)hide()
     active=id
+    document.body.dataset.panel=id
+    $('#'+id)?.setAttribute('aria-expanded','true')
     panel.hidden=false
     panel.className=id==='rooms'?'top':(id==='users'||id==='board')?'top right':id==='move'?'moving':''
     $('#'+id)?.classList.add('on')
     panel.innerHTML=heading(title)+html
+    panel.scrollTop=offset
     panel.querySelector('.close').onclick=hide
   }
   function dialog(title,html){
     hide();sim.stop()
+    modal.setAttribute('aria-label',title)
     modal.innerHTML=heading(title,connected)+html
     if(connected)modal.querySelector('.close').onclick=()=>modal.close()
     if(!modal.open)modal.showModal()
@@ -549,16 +563,16 @@ export function initLakon(){
     $('#share').onclick=e=>e.target.select()
     $('#link').onclick=e=>copy(location.href,e.currentTarget)
     $('#copyCode').onclick=e=>copy(room,e.currentTarget)
-    if(['localhost','127.0.0.1'].includes(location.hostname))$('#localNote').textContent='Alamat localhost hanya berlaku di perangkat ini. Deploy Colyseus ke Fly.io (sin) dan Next.js ke Vercel untuk latihan jarak jauh.'
+    if(['localhost','127.0.0.1'].includes(location.hostname))$('#localNote').textContent='Tautan lokal ini hanya bisa dibuka di perangkat yang sama.'
   }
   function createRoomDialog(){
     let selectedVenue=roomVenue||'theater'
     let selectedLimit=roomLimit||LIMIT
     const cards=VENUE_IDS.map(id=>{
       const v=VENUES[id]
-      return '<button type="button" class="venueCard'+(id===selectedVenue?' selected':'')+'" data-venue="'+id+'"><span class="vIcon">'+icon(VENUE_ICON[id])+'</span><span class="vInfo"><strong>'+v.name+'</strong><small>'+v.desc+'</small></span></button>'
+      return '<button type="button" aria-pressed="'+(id===selectedVenue)+'" class="venueCard'+(id===selectedVenue?' selected':'')+'" data-venue="'+id+'"><span class="vIcon">'+icon(VENUE_ICON[id])+'</span><span class="vInfo"><strong>'+v.name+'</strong><small>'+v.desc+'</small></span><span class="tick">'+icon('Check')+'</span></button>'
     }).join('')
-    dialog('Buat ruang baru','<label>Pilih lokasi teater</label><div class="venueGrid">'+cards+'</div><div class="limitRow"><span>Maks. pemain ruang</span><div class="stepper"><button type="button" class="soft" id="newLimitDec">−</button><b id="newLimitVal">'+selectedLimit+'</b><button type="button" class="soft" id="newLimitInc">+</button></div></div><button class="gold wide" id="confirmCreate">'+icon('Plus')+'Buat Ruang</button>')
+    dialog('Buat ruang baru','<label>Lokasi</label><div class="venueGrid">'+cards+'</div><div class="limitRow"><span>Batas pemain</span><div class="stepper"><button type="button" class="soft" id="newLimitDec" aria-label="Kurangi batas">−</button><b id="newLimitVal">'+selectedLimit+'</b><button type="button" class="soft" id="newLimitInc" aria-label="Tambah batas">+</button></div></div><button class="gold wide" id="confirmCreate">'+icon('Plus')+'Buat ruang</button>')
     const syncStepper=()=>{
       $('#newLimitVal').textContent=selectedLimit
       $('#newLimitDec').disabled=selectedLimit<=2
@@ -567,7 +581,7 @@ export function initLakon(){
     syncStepper()
     modal.querySelectorAll('.venueCard').forEach(btn=>btn.onclick=()=>{
       selectedVenue=btn.dataset.venue
-      modal.querySelectorAll('.venueCard').forEach(b=>b.classList.toggle('selected',b===btn))
+      modal.querySelectorAll('.venueCard').forEach(b=>{b.classList.toggle('selected',b===btn);b.setAttribute('aria-pressed',String(b===btn))})
     })
     $('#newLimitDec').onclick=()=>{if(selectedLimit>2){selectedLimit--;syncStepper()}}
     $('#newLimitInc').onclick=()=>{if(selectedLimit<LIMIT){selectedLimit++;syncStepper()}}
@@ -585,8 +599,8 @@ export function initLakon(){
     }
   }
   function options(items,selected,fn,keys=false){
-    const list=items.map((v,i)=>'<button class="option '+(i===selected?'selected':'')+'">'+v+(keys&&i<=9?'<kbd>'+i+'</kbd>':i===selected?'<span class="end">'+icon('Check')+'</span>':'')+'</button>').join('')
-    panel.insertAdjacentHTML('beforeend',keys?'<div class="emoteGrid">'+list+'</div>':list)
+    const list=items.map((v,i)=>'<button class="option '+(i===selected?'selected':'')+'">'+(keys?icon(gestureIcons[i]):'')+v+(keys&&i<=9?'<kbd>'+i+'</kbd>':i===selected?'<span class="end">'+icon('Check')+'</span>':'')+'</button>').join('')
+    panel.insertAdjacentHTML('beforeend','<div class="'+(keys?'emoteGrid':'propGrid')+'">'+list+'</div>')
     panel.querySelectorAll('.option').forEach((b,i)=>b.onclick=()=>fn(i))
   }
   function gesture(i){
@@ -615,15 +629,19 @@ export function initLakon(){
     $('#done').onclick=hide
   }
   function avatar(){
-    show('avatar','Karakter saya','<form><label for="name">Nama panggung</label><input id="name" maxlength="18" required><label>Warna baju</label><div class="row swatches">'+costumes.map((c,i)=>'<button type="button" aria-label="Warna '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Warna kulit</label><div class="row swatches tones">'+tones.map((c,i)=>'<button type="button" aria-label="Kulit '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Gaya rambut</label><div class="row hair">'+hairs.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><label>Aksesori</label><div class="row acc">'+accessories.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><button class="gold wide">Simpan</button></form>')
+    sim.stop()
+    show('avatar','Karakter saya','<form id="avatarForm"><label for="name">Nama panggung</label><input id="name" maxlength="18" required><label>Warna baju</label><div class="row swatches">'+costumes.map((c,i)=>'<button type="button" aria-label="Warna '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Warna kulit</label><div class="row swatches tones">'+tones.map((c,i)=>'<button type="button" aria-label="Kulit '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Gaya rambut</label><div class="row hair">'+hairs.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><label>Aksesori</label><div class="row acc">'+accessories.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div></form><button type="submit" form="avatarForm" class="gold wide">Simpan</button>')
     $('#name').value=me.name
     if(!Number.isInteger(me.tone))me.tone=me.hair%tones.length
     if(!Number.isInteger(me.acc))me.acc=0
     for(const [key,selector] of [['color','.swatches:not(.tones)'],['tone','.tones'],['hair','.hair'],['acc','.acc']]){
       const buttons=panel.querySelectorAll(selector+' button')
+      buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===me[key])))
       buttons[me[key]]?.classList.add('selected')
       buttons.forEach((button,i)=>button.onclick=()=>{
         buttons[me[key]]?.classList.remove('selected')
+        buttons[me[key]]?.setAttribute('aria-pressed','false')
+        button.setAttribute('aria-pressed','true')
         button.classList.add('selected')
         me[key]=i;metaDirty=true
       })
@@ -645,7 +663,7 @@ export function initLakon(){
       const venueBtns=VENUE_IDS.map(id=>
         '<button type="button" class="soft'+(id===roomVenue?' selected':'')+'" data-venue="'+id+'" '+(isOwner?'':'disabled')+'>'+icon(VENUE_ICON[id])+VENUES[id].short+'</button>'
       ).join('')
-      show('rooms','Ruang latihan','<label style="margin-top:0">Lokasi teater'+(isOwner?' (Pemilik ruang)':' (Hanya pemilik)')+'</label><div class="venueRow">'+venueBtns+'</div><div class="limitRow"><span>Maks. pemain ruang ini</span><div class="stepper"><button type="button" class="soft" id="roomLimitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="roomLimitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div><button class="option" id="create">'+icon('Plus')+'Buat ruang baru (pilih lokasi)</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
+      show('rooms','Ruang latihan','<div class="split caption">Lokasi'+(isOwner?'<span class="ownerBadge">Pemilik</span>':'<small>Diatur pemilik</small>')+'</div><div class="venueRow">'+venueBtns+'</div><div class="limitRow"><span>Batas pemain</span><div class="stepper"><button type="button" class="soft" id="roomLimitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="roomLimitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div><button class="option" id="create">'+icon('Plus')+'Buat ruang baru</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
       panel.querySelectorAll('.venueRow button').forEach(b=>b.onclick=()=>{
         if(isOwner&&b.dataset.venue!==roomVenue)send({type:'venue',venue:b.dataset.venue})
       })
@@ -660,38 +678,49 @@ export function initLakon(){
     pose(){show('pose','Gestur','');panel.classList.add('emotes');options(gestures,me.pose,gesture,true)},
     prop(){
       const sc=stoolIndices(sim.props).length,lc=laptopIndices(sim.props).length
-      show('prop','Properti panggung','<p>Pilih meja/laptop untuk diangkat, atau tambah bangku & laptop baru (maks. 10).</p><div class="row spawnRow"><button class="soft" id="spawnStool" '+(sc>=MAX_STOOLS?'disabled':'')+'>'+icon('Plus')+'Bangku ('+sc+'/'+MAX_STOOLS+')</button><button class="soft" id="spawnLaptop" '+(lc>=MAX_LAPTOPS?'disabled':'')+'>'+icon('Plus')+'Laptop ('+lc+'/'+MAX_LAPTOPS+')</button></div>')
+      show('prop','Properti panggung','<p>Pilih meja atau laptop untuk dibawa. Properti lain bisa digeser dan diputar.</p><div class="row spawnRow"><button class="soft" id="spawnStool" '+(sc>=MAX_STOOLS?'disabled':'')+'>'+icon('Plus')+'Bangku ('+sc+'/'+MAX_STOOLS+')</button><button class="soft" id="spawnLaptop" '+(lc>=MAX_LAPTOPS?'disabled':'')+'>'+icon('Plus')+'Laptop ('+lc+'/'+MAX_LAPTOPS+')</button></div>')
       $('#spawnStool').onclick=()=>{flush();send({type:'spawn',kind:'stool'})}
       $('#spawnLaptop').onclick=()=>{flush();send({type:'spawn',kind:'laptop'})}
       const extraLaptops=laptopIndices(sim.props).filter(i=>i!==5)
       const extraStools=stoolIndices(sim.props).filter(i=>i!==1)
       const order=[...tables,5,1,2,0,3,...extraLaptops,...extraStools]
-      options(order.map(i=>sim.props[i].name+((isTable(i)||isLaptop(i,sim.props))?' · '+(sim.props[i].x>7.5?'Samping':'Panggung'):'')),-1,n=>select(order[n]))
+      options(order.map(i=>{
+        const prop=sim.props[i]
+        const symbol=isTable(i)?'Table2':isLaptop(i,sim.props)?'Laptop':isStool(i,sim.props)?'Armchair':({0:'Flower2',2:'Sofa',3:'LampFloor'})[i]||'Box'
+        const location=prop.x>7.5?'Samping':'Panggung'
+        return icon(symbol)+'<span>'+escapeText(prop.name)+'<small>'+location+'</small></span>'
+      }),-1,n=>select(order[n]))
       panel.classList.add('inventory')
     },
     camera(){
       show('camera','Sudut kamera','')
       const views=[
         [0,'Panggung'],
-        [1,'FPP (Orang pertama)','V'],
-        [5,'TPP (Orang ketiga)','V'],
+        [1,'Orang pertama (FPP)','V'],
+        [5,'Orang ketiga (TPP)','V'],
         [2,'Dari atas'],
         [3,'Penonton'],
         [4,'Kamera bebas']
       ]
+      const symbols=['Clapperboard','ScanEye','Focus','Eye','Orbit','PersonStanding']
       panel.insertAdjacentHTML('beforeend',views.map(([v,label,key])=>
-        '<button class="option '+(v===camera?'selected':'')+'" data-view="'+v+'">'+label+(key?'<kbd>'+key+'</kbd>':v===camera?'<span class="end">'+icon('Check')+'</span>':'')+'</button>'
+        '<button class="option '+(v===camera?'selected':'')+'" data-view="'+v+'" aria-pressed="'+(v===camera)+'">'+icon(symbols[v])+label+(v===camera?'<span class="end">'+icon('Check')+'</span>':key?'<kbd>'+key+'</kbd>':'')+'</button>'
       ).join(''))
       panel.querySelectorAll('.option').forEach(b=>b.onclick=()=>setView(+b.dataset.view))
-      panel.insertAdjacentHTML('beforeend','<p>Tekan <b>V</b> untuk ganti cepat antara FPP dan TPP. Penonton dan kamera bebas menyembunyikan karaktermu.</p>')
+      panel.insertAdjacentHTML('beforeend','<p>Mode penonton dan kamera bebas menyembunyikan karaktermu.</p>')
     }
   }
   for(const [key,fn] of Object.entries(controls))$('#'+key).onclick=()=>{if(connected||key==='board')active===key?hide():fn()}
   $('#copy').onclick=()=>copy(room)
   $('#invite').onclick=invite
   function updateHints(){
-    const jumpHint=VENUES[roomVenue]?.canJump?'<span><kbd>Spasi</kbd> Loncat</span>':''
-    $('#hints').innerHTML=camera===4?'<span>Seret untuk memutar · Gulir untuk zoom · Seret kanan untuk geser</span>':camera===3?'<span>Kursi penonton</span>':camera===1?'<span>FPP · WASD jalan · Seret untuk lihat</span><span><kbd>V</kbd> ke TPP</span><span><kbd>G</kbd> Lantai</span>'+jumpHint:camera===5?'<span>TPP · WASD jalan · Seret putar · Gulir zoom</span><span><kbd>V</kbd> ke FPP</span><span><kbd>G</kbd> Lantai</span>'+jumpHint:defaultHints+jumpHint
+    const hints={
+      1:'<span>FPP</span><span>Seret untuk melihat</span><span><kbd>V</kbd> Ganti ke TPP</span>',
+      5:'<span>TPP</span><span>Seret untuk memutar</span><span>Gulir untuk zoom</span><span><kbd>V</kbd> Ganti ke FPP</span>',
+      4:'<span>Seret untuk memutar</span><span>Gulir untuk zoom</span><span>Seret tombol kanan untuk geser</span>',
+      3:'<span>Mode penonton</span>'
+    }
+    $('#hints').innerHTML=(hints[camera]||defaultHints)+(VENUES[roomVenue]?.canJump&&!isSpectator(camera)?'<span><kbd>Spasi</kbd> Loncat</span>':'')
   }
   function setView(i){
     hide()
@@ -754,9 +783,12 @@ export function initLakon(){
     }
   }
   $('#guide').onclick=()=>{
-    dialog('Panduan latihan','<div class="manual">'+[
-      ['Jalan','WASD / klik lantai'],['Loncat & melayang (Bulan / Mars)','Spasi'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gendong / turunkan pemain','C'],['Ability Easter Egg','X'],['Mute / nyalakan musik','M'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
-    ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Pilih lokasi <b>Teater Utama</b>, <b>Bulan</b> (gravitasi rendah, loncat & melayang!), atau <b>Mars</b> (badai debu & kubah merah) saat membuat ruang baru.</p><p>Ganti nama karakter ke <b>Gun</b>, <b>Fireball</b>, <b>Blackhole</b>, <b>Thunder</b>, atau <b>Tornado</b> lalu tekan <b>X</b>!</p>')
+    const groups=[
+      ['Gerak dan kamera',[['Jalan','WASD'],['Putar di tempat','Q / R'],['Loncat di Bulan dan Mars','Spasi'],['Pindah lantai','G'],['Ganti FPP dan TPP','V'],['Kamera dan penonton','K']]],
+      ['Aksi dan properti',[['Angkat atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk atau berdiri','F'],['Gendong atau turunkan','C'],['Gestur dan posisi netral','1–9 / 0'],['Musik latar','M'],['Kemampuan khusus','X']]]
+    ]
+    const list=groups.map(([name,rows])=>'<div><h3>'+name+'</h3>'+rows.map(([label,key])=>'<div class="split">'+label+'<kbd>'+key+'</kbd></div>').join('')+'</div>').join('')
+    dialog('Panduan latihan','<p>Klik lantai untuk berjalan. Di ponsel, gunakan joystick dan tombol aksi yang muncul saat mendekati objek.</p><div class="manual">'+list+'</div><details><summary>Kemampuan khusus</summary><p>Ubah nama karakter menjadi Gun, Fireball, Blackhole, Thunder, atau Tornado. Arahkan ke sasaran, lalu tekan X atau ketuk tombol kemampuan.</p></details>')
   }
   const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
   function nearestTable(){
@@ -854,20 +886,18 @@ export function initLakon(){
       }
       const egg=easterEgg(me.name)
       if(egg&&!me.carriedBy)actions.push(['x',EASTER_EGGS[egg].label])
-      if(VENUES[roomVenue]?.canJump&&!me.sitting&&!me.carriedBy){
-        actions.push(['space',roomVenue==='moon'?'Loncat (Melayang)':'Loncat Mars'])
-      }
+      $('#jump').disabled=!!(me.sitting||me.carriedBy)
     }
-    const html=actions.map(([key,text])=>'<button data-key="'+key+'"><kbd>'+(key==='space'?'SPASI':key.toUpperCase())+'</kbd>'+text+'</button>').join('')
+    const html=actions.map(([key,text])=>'<button data-key="'+key+'"><kbd>'+(key==='space'?'SPASI':key.toUpperCase())+'</kbd>'+escapeText(text)+'</button>').join('')
     if(previous!==html){previous=html;action.innerHTML=html}
   },100)
   action.onclick=e=>{const b=e.target.closest('button');if(b)interact(b.dataset.key)}
 
   const onKeyDown=e=>{
-    if(e.ctrlKey||e.altKey||e.metaKey||modal.open||e.target.tagName==='INPUT'||!connected)return
+    if(e.ctrlKey||e.altKey||e.metaKey||modal.open||!connected)return
     const key=e.key.toLowerCase()
     if(key==='escape'){hide();return}
-    if(e.repeat)return
+    if(e.target.tagName==='INPUT'||e.repeat)return
     if(key==='k')return controls.camera()
     if(key==='m')return toggleBgm()
     if(key==='v')return setView(camera===1?5:1)

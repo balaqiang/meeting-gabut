@@ -2,7 +2,7 @@ import '../src/style.css'
 
 export const metadata = {
   title: 'Lakon · Panggung latihan',
-  description: 'Panggung 3D real-time dengan Colyseus (Fly.io Singapore) & Supabase (Singapore)'
+  description: 'Buat ruang latihan 3D bersama teman. Atur karakter, gestur, dan properti di Teater, Bulan, atau Mars tanpa perlu login.'
 }
 
 export const viewport = {

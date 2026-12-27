@@ -38,6 +38,8 @@ header{top:max(23px,env(safe-area-inset-top))}
 #copy svg{width:16px}
 #copy:before{content:'';position:absolute;left:0;height:18px;width:1px;background:#fff3}
 #leave{color:#ff999a;width:45px;padding:0}
+#bgm{width:44px;padding:0;color:var(--gold)}
+#bgm.muted{color:#9d97a6;opacity:.75}
 #users{gap:8px}
 #invite{padding:0 19px}
 footer{bottom:var(--bottom);justify-content:space-between;align-items:flex-end}

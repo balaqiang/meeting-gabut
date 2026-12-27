@@ -8,11 +8,11 @@ export const accessories = ['Polos','Kacamata','Shades','Mahkota','Headphone']
 export const tones = ['#ffb781','#e89b6b','#c67c52','#8f5438','#f8cba8']
 export const gestures = ['Netral','Melambai','Menunjuk','Terkejut','Membungkuk','Sedih','Merentang','Tepuk tangan','Menari','Sorak','Hormat','Mikir','Hati','Senam','Lari tempat','Joget','Meditasi']
 export const EASTER_EGGS = {
-  gun: {label:'Tembak', cooldown:950, notice:'Easter egg Gun aktif! Tekan X untuk menembak.'},
-  fireball: {label:'Fireball', cooldown:1800, notice:'Easter egg Fireball aktif! Tekan X untuk melempar bola api.'},
-  blackhole: {label:'Blackhole', cooldown:3800, notice:'Easter egg Blackhole aktif! Tekan X untuk membuka lubang hitam.'},
-  thunder: {label:'Petir', cooldown:2000, notice:'Easter egg Thunder aktif! Tekan X untuk menyambar petir.'},
-  tornado: {label:'Tornado', cooldown:2100, notice:'Easter egg Tornado aktif! Tekan X untuk melepas angin puyuh.'}
+  gun: {label:'Tembak', cooldown:280, notice:'Easter egg Gun aktif! Arahkan kursor lalu tekan X untuk menembak bebas.'},
+  fireball: {label:'Fireball', cooldown:1400, notice:'Easter egg Fireball aktif! Arahkan kursor lalu tekan X untuk melempar bola api.'},
+  blackhole: {label:'Blackhole', cooldown:3600, notice:'Easter egg Blackhole aktif! Arahkan kursor ke titik target lalu tekan X.'},
+  thunder: {label:'Petir', cooldown:1600, notice:'Easter egg Thunder aktif! Arahkan kursor ke target lalu tekan X untuk menyambar petir.'},
+  tornado: {label:'Tornado', cooldown:1800, notice:'Easter egg Tornado aktif! Arahkan kursor lalu tekan X untuk melepas angin puyuh.'}
 }
 export function easterEgg(name){
   const key=String(name||'').trim().toLowerCase().replace(/\s+/g,'')

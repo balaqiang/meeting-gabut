@@ -9,6 +9,7 @@ const circle=new T.RingGeometry(.57,.6,64)
 const smile=new T.TorusGeometry(.068,.011,6,16,Math.PI*.74)
 const ringGeo=new T.TorusGeometry(.11,.018,8,20)
 const ghostMat=new T.MeshStandardMaterial({color:'#a4a4b2',roughness:.92,transparent:true,opacity:.55})
+const burntMat=new T.MeshStandardMaterial({color:'#1d191e',roughness:.98})
 // Map the stripe by height so it wraps the sweater's rounded sides continuously.
 const sweater=new RoundedBoxGeometry(.68,.72,.47,2,.202)
 const {position,uv}=sweater.attributes
@@ -178,14 +179,13 @@ export function performer(scene,user,local){
 
   // 5 Easter-Egg held items attached to right hand (shown only for matching name!)
   const gear={}
-  // Gun blaster
-  const gun=group(rightForearm,0,-.34,.04)
+  // Gun blaster (aligned horizontally forward when arm aims forward)
+  const gun=group(rightForearm,0,-.34,.02)
   gun.rotation.x=Math.PI/2
-  box(gun,'#262b3b',0,.03,.16,.11,.13,.46,.022)
-  box(gun,gold,0,.07,.24,.07,.04,.34,.01)
-  box(gun,'#3c2420',0,-.1,.02,.09,.2,.13,.02).rotation.x=.22
-  ball(gun,flat('#ffdf78'),0,.03,.42,.042)
-  batch(gun)
+  box(gun,'#262b3b',0,.04,.16,.1,.12,.46,.02)
+  box(gun,gold,0,.08,.24,.06,.04,.34,.01)
+  box(gun,'#3c2420',0,-.09,.02,.085,.19,.12,.02).rotation.x=.22
+  ball(gun,flat('#ffdf78'),0,.04,.41,.042)
   gear.gun=gun
   // Fireball orb
   const fireOrb=group(rightForearm,0,-.36,.16)
@@ -200,7 +200,8 @@ export function performer(scene,user,local){
   bhRing.rotation.x=Math.PI/2.3
   gear.blackhole=bhOrb
   // Thunder rod
-  const thRod=group(rightForearm,0,-.35,.14)
+  const thRod=group(rightForearm,0,-.35,.04)
+  thRod.rotation.x=Math.PI/2
   tube(thRod,'#37425e',0,0,.1,.032,.032,.52,8).rotation.x=Math.PI/2
   ball(thRod,flat('#7df0ff'),0,0,.38,.09)
   gear.thunder=thRod
@@ -215,31 +216,49 @@ export function performer(scene,user,local){
   for(const g of Object.values(gear))g.visible=false
   batchedGroups.push(gun)
 
-  // Save original materials for clean ghost/offline toggle
+  // Save original materials for clean ghost/offline & burnt/gosong toggles
   const savedMats=new Map()
-  function setGhost(on){
+  let matMode='normal'
+  function setMatMode(mode){
+    if(matMode===mode)return
+    matMode=mode
+    const targetMat=mode==='ghost'?ghostMat:mode==='burnt'?burntMat:null
     body.traverse(o=>{
       if(!o.isMesh)return
-      if(on){
+      if(targetMat){
         if(!savedMats.has(o))savedMats.set(o,o.material)
-        o.material=ghostMat
+        o.material=targetMat
       }else if(savedMats.has(o)){
         o.material=savedMats.get(o)
       }
     })
   }
+  // Rising cartoon smoke puffs while charred/gosong
+  const smokeGroup=group(root,0,1.9,0)
+  const smokePuffs=Array.from({length:4},(_,k)=>{
+    const s=ball(smokeGroup,flat('#2e2a33',{transparent:true,opacity:.72}),0,k*.28,0,.16+k*.04)
+    return s
+  })
+  smokeGroup.visible=false
 
-  let cycle=0, gait=0, lastX=user.x,lastZ=user.z, lastColor=-1, lastHair=-1, lastAcc=-1, lastTone=-1, lastOffline=false, lastEgg=''
-  let seated=user.sitting?1:0, hitY=0, hitTilt=0
+  let cycle=0, gait=0, lastX=user.x,lastZ=user.z, lastColor=-1, lastHair=-1, lastAcc=-1, lastTone=-1, lastEgg=''
+  let seated=user.sitting?1:0, hitY=0, hitTilt=0, burnTimer=0, burnKind='', spinTimer=0
   function update(time,dt,overridePos=null){
     const mix=1-Math.exp(-dt*14)
     const posMix=1-Math.exp(-dt*9.5)
     const off=!!user.offline
+    if(burnTimer>0){
+      burnTimer=Math.max(0,burnTimer-dt)
+      if(burnTimer===0)burnKind=''
+    }
+    if(spinTimer>0)spinTimer=Math.max(0,spinTimer-dt)
+    const burnt=burnTimer>0
+    const spinning=spinTimer>0
     if(lastColor!==user.color){
       lastColor=user.color
       shirt.color.set(costumes[user.color%costumes.length])
       const fab=fabrics[user.color%fabrics.length]
-      if(off)savedMats.set(torso,fab)
+      if(matMode!=='normal')savedMats.set(torso,fab)
       else torso.material=fab
     }
     const toneIdx=Number.isInteger(user.tone)?user.tone:(user.hair%tones.length)
@@ -256,7 +275,7 @@ export function performer(scene,user,local){
       lastAcc=accIdx
       accGroups.forEach((o,i)=>o.visible=i===accIdx)
     }
-    const egg=off||user.spectator?'':easterEgg(user.name)
+    const egg=off||burnt||user.spectator?'':easterEgg(user.name)
     if(lastEgg!==egg){
       lastEgg=egg
       for(const [k,g] of Object.entries(gear))g.visible=k===egg
@@ -266,9 +285,15 @@ export function performer(scene,user,local){
     if(egg==='fireball')fireOrb.scale.setScalar(1+.12*Math.sin(time*11))
     if(egg==='thunder')thRod.children[1].scale.setScalar(1+.18*Math.sin(time*16))
 
-    if(lastOffline!==off){
-      lastOffline=off
-      setGhost(off)
+    setMatMode(off?'ghost':burnt?'burnt':'normal')
+    smokeGroup.visible=burnt
+    if(burnt){
+      smokePuffs.forEach((p,k)=>{
+        const ph=(time*1.9+k*.25)%1
+        p.position.set(Math.sin(time*4+k*2)*.22,ph*1.3,Math.cos(time*3.5+k)*.18)
+        p.scale.setScalar(.12+ph*.24)
+        p.material.opacity=(1-ph)*.65
+      })
     }
 
     const carried=!!user.carriedBy && !!overridePos
@@ -283,10 +308,15 @@ export function performer(scene,user,local){
       const k=local?1:posMix
       root.position.x+=(user.x-root.position.x)*k
       root.position.z+=(user.z-root.position.z)*k
-      root.position.y+=(floorY(root.position.x,root.position.z)+hitY-root.position.y)*(local?1:mix)
-      root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:posMix)
+      const extraLift=spinning?.42+.18*Math.sin(time*14):0
+      root.position.y+=(floorY(root.position.x,root.position.z)+hitY+extraLift-root.position.y)*(local?1:mix)
+      if(spinning)root.rotation.y+=dt*18
+      else root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:posMix)
     }
-    body.rotation.x+=(hitTilt-body.rotation.x)*mix
+    const zapJitter=burnt&&burnKind==='thunder'?Math.sin(time*55)*.14:0
+    body.position.x=zapJitter
+    body.rotation.x+=(hitTilt+(burnt&&burnKind==='fireball'?.38:0)-body.rotation.x)*mix
+    body.rotation.z+=((spinning?Math.sin(time*12)*.28:0)-body.rotation.z)*mix
     if(hitY>0||hitTilt!==0){
       hitY=Math.max(0,hitY-dt*3.5)
       hitTilt*=Math.exp(-dt*7)
@@ -354,12 +384,16 @@ export function performer(scene,user,local){
         z=s*(table?.15:.05)
         elbow=table?-.245:-.51
         side=table?0:-s*.26
+      }else if(burnt){
+        x=-.55;z=s*(burnKind==='thunder'?1.45:.85);elbow=burnKind==='thunder'?-.35:-1.1;side=0
+      }else if(spinning){
+        x=-.15;z=s*1.65;elbow=-.15;side=0
       }else if(carryingPlayer){
         x=-2.1;z=s*.32;elbow=-.85;side=-s*.22
       }else if(user.sitting){
         x=-.36;z=s*.14;elbow=-1.13;side=-s*.55
       }else if(egg&&s===-1&&pose===0&&!off){
-        x=-1.18;z=-.12;elbow=-.22;side=0
+        x=-1.38;z=-.08;elbow=-.19;side=0
       }
       if(pose===1&&s===-1){x=-.37;z=-2.13;elbow=-.33;side=-.67+.45*Math.sin(time*7)}
       if(pose===2&&s===1){x=-1.48;z=.38;elbow=-.08}
@@ -415,9 +449,12 @@ export function performer(scene,user,local){
   }
   return {root,update,
     kick(lift=.45,tilt=.55){hitY=Math.max(hitY,lift);hitTilt=tilt},
+    burn(kind='fireball',dur=2.5){burnKind=kind;burnTimer=Math.max(burnTimer,dur);hitY=Math.max(hitY,.55);hitTilt=kind==='thunder'?.25:-.6},
+    spin(dur=1.4){spinTimer=Math.max(spinTimer,dur)},
     dispose(){
       root.removeFromParent()
       for(const grp of batchedGroups)grp.traverse(o=>{if(o.isMesh)o.geometry.dispose()})
+      for(const p of smokePuffs)p.material.dispose()
       for(const mat of [shirt,face,shade.material])mat.dispose()
       ring?.material.dispose()
       pointer?.geometry.dispose()

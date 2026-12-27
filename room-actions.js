@@ -145,7 +145,7 @@ function act(room,user,m,emit){
       if(other.id===id||other.spectator||other.offline||other.sitting||other.hold!==-1||other.carry||other.carriedBy)continue
       if(m.targetId && other.id!==m.targetId)continue
       const d=distance(user,other)
-      if(d<=1.95 && d<best){best=d;target=other}
+      if(d<=2.6 && d<best){best=d;target=other}
     }
     if(!target)return notice('Dekati pemain lain untuk menggendong.')
     user.carry=target.id

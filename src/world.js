@@ -3,7 +3,8 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {stage} from './stage.js'
 import {performer,angleDelta} from './actor.js'
 import {mesh,flat,box,group,ball,tube,glow} from './shapes.js'
-import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes,isTable,isStool,isLaptop,isMovableDecor,laptopIndices} from './shared.js'
+import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes,isTable,isStool,isLaptop,isMovableDecor,laptopIndices,easterEgg} from './shared.js'
+import {playSfx} from './audio.js'
 
 export function world({change,moveProp,dragState,select,close}){
   const canvas=document.querySelector('#stage')
@@ -101,71 +102,85 @@ export function world({change,moveProp,dragState,select,close}){
   let me,target,route=[],chosen=-1,view=0,drag,joyX=0,joyZ=0,props=structuredClone(furniture),propInit=false
   let last=performance.now(),fps=60,frames=0,elapsed=0,pixelRatio=Math.min(devicePixelRatio,1.5),viewW=innerWidth,viewH=innerHeight
   const vel={vx:0,vz:0},effects=[]
+  const spawnX=[0,-1.7,1.7,-3.3,3.3,-1.6,1.6,0,-3.2,3.2]
+  let aimPoint=null,respawnTimer=0
   const fxRingGeo=new T.RingGeometry(.75,1,28)
+  const reticle=mesh(scene,new T.RingGeometry(.38,.52,32),flat('#c48aff',{transparent:true,opacity:.7,side:T.DoubleSide,depthWrite:false}),0,.04,0)
+  reticle.rotation.x=-Math.PI/2
+  reticle.visible=false
   function spawnRing(x,y,z,color,maxR,dur=.45){
     const m=mesh(scene,fxRingGeo,flat(color,{transparent:true,opacity:.88,side:T.DoubleSide,depthWrite:false}),x,y+.08,z)
     m.rotation.x=-Math.PI/2
     effects.push({type:'ring',obj:m,age:0,dur,maxR})
   }
-  function pushMe(vx,vz,lift=.5,tilt=-.6){
+  function scheduleRespawn(delay=2.5){
+    respawnTimer=Math.max(respawnTimer,delay)
+    target=null;route=[]
+  }
+  function pushMe(vx,vz,lift=.5,tilt=-.6,sfx=true){
     if(!me||me.spectator||me.sitting||me.carriedBy)return
     vel.vx=clamp(vel.vx+vx,-16,16)
     vel.vz=clamp(vel.vz+vz,-16,16)
     target=null;route=[]
     actors.get(me.id)?.actor.kick(lift,tilt)
+    if(sfx)playSfx('hit')
   }
   function segDist(ax,az,bx,bz,px,pz){
     const dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz
     const t=l2>1e-6?clamp(((px-ax)*dx+(pz-az)*dz)/l2,0,1):0
     return Math.hypot(px-(ax+dx*t),pz-(az+dz*t))
   }
-  function castAbility({id,kind,x,z,a}){
+  function castAbility({id,kind,x,z,a,tx,tz}){
     const y=floorY(x,z)+1.25
     const sx=Math.sin(a),sz=Math.cos(a)
+    playSfx(kind)
     if(kind==='gun'){
       const ox=x+sx*.35,oz=z+sz*.35
       const g=group(scene,ox,y,oz)
-      ball(g,flat('#ffe680'),0,0,0,.11,.11,.28)
-      glow(g,0,0,0,.9,.9,'#ffae38',.8)
+      ball(g,flat('#ffe680'),0,0,0,.12,.12,.3)
+      glow(g,0,0,0,.95,.95,'#ffae38',.85)
       g.rotation.y=a
       spawnRing(ox,y-.3,oz,'#ffdf78',.8,.22)
-      effects.push({type:'gun',id,obj:g,x:ox,z:oz,vx:sx*16,vz:sz*16,age:0,dur:.9})
+      effects.push({type:'gun',id,obj:g,x:ox,z:oz,vx:sx*16.5,vz:sz*16.5,age:0,dur:1.0})
     }else if(kind==='fireball'){
       const ox=x+sx*.45,oz=z+sz*.45
       const g=group(scene,ox,y,oz)
       ball(g,flat('#ff5a1f'),0,0,0,.28)
       ball(g,flat('#ffe36e',{transparent:true,opacity:.72}),0,0,0,.38)
       glow(g,0,0,0,1.9,1.9,'#ff7024',.85)
-      effects.push({type:'fireball',id,obj:g,x:ox,z:oz,vx:sx*9.5,vz:sz*9.5,age:0,dur:.9})
+      effects.push({type:'fireball',id,obj:g,x:ox,z:oz,vx:sx*10,vz:sz*10,age:0,dur:.95})
     }else if(kind==='blackhole'){
-      const bx=clamp(x+sx*3.4,-6.5,11.5),bz=clamp(z+sz*3.4,-2.8,8.8)
+      const bx=clamp(Number.isFinite(tx)?tx:x+sx*3.4,-6.5,11.5)
+      const bz=clamp(Number.isFinite(tz)?tz:z+sz*3.4,-2.8,9.2)
       const by=floorY(bx,bz)+1.2
       const g=group(scene,bx,by,bz)
-      ball(g,flat('#0a0414'),0,0,0,.52)
+      ball(g,flat('#0a0414'),0,0,0,.55)
       const r1=mesh(g,fxRingGeo,flat('#b86bff',{transparent:true,opacity:.85,side:T.DoubleSide}),0,0,0)
-      r1.scale.setScalar(1.25);r1.rotation.x=Math.PI/2.4
-      const r2=mesh(g,fxRingGeo,flat('#ffca6e',{transparent:true,opacity:.65,side:T.DoubleSide}),0,0,0)
-      r2.scale.setScalar(1.65);r2.rotation.x=-Math.PI/2.8
-      glow(g,0,0,0,3.8,3.8,'#8f42ff',.65)
-      effects.push({type:'blackhole',id,obj:g,x:bx,z:bz,age:0,dur:2.6})
+      r1.scale.setScalar(1.3);r1.rotation.x=Math.PI/2.4
+      const r2=mesh(g,fxRingGeo,flat('#ffca6e',{transparent:true,opacity:.68,side:T.DoubleSide}),0,0,0)
+      r2.scale.setScalar(1.75);r2.rotation.x=-Math.PI/2.8
+      glow(g,0,0,0,4.2,4.2,'#8f42ff',.7)
+      effects.push({type:'blackhole',id,obj:g,x:bx,z:bz,age:0,dur:3.5})
     }else if(kind==='thunder'){
-      const tx=clamp(x+sx*3.4,-6.5,11.5),tz=clamp(z+sz*3.4,-2.8,8.8)
-      const ty=floorY(tx,tz)
-      const g=group(scene,tx,ty,tz)
+      const ex=clamp(Number.isFinite(tx)?tx:x+sx*3.4,-6.5,11.5)
+      const ez=clamp(Number.isFinite(tz)?tz:z+sz*3.4,-2.8,9.2)
+      const ey=floorY(ex,ez)
+      const g=group(scene,ex,ey,ez)
       tube(g,flat('#b5f7ff'),0,4.5,0,.18,.08,9,6)
       tube(g,flat('#ffe880',{transparent:true,opacity:.8}),.18,3.2,.1,.1,.04,6.4,6).rotation.z=.12
       glow(g,0,1.2,0,4.2,4.2,'#70e8ff',.9)
-      spawnRing(tx,ty,tz,'#7df0ff',2.9,.55)
-      effects.push({type:'thunder',id,obj:g,x:tx,z:tz,age:0,dur:.42})
+      spawnRing(ex,ey,ez,'#7df0ff',3.0,.55)
+      effects.push({type:'thunder',id,obj:g,x:ex,z:ez,age:0,dur:.45})
       for(const {user,actor,local} of actors.values()){
         if(user.id===id||user.spectator||user.offline)continue
-        const d=Math.hypot(user.x-tx,user.z-tz)
-        if(d<2.75){
-          actor.kick(.9,.45)
+        const d=Math.hypot(user.x-ex,user.z-ez)
+        if(d<3.0){
+          actor.burn('thunder',2.5)
           if(local){
-            const nx=d>.05?(user.x-tx)/d:sx,nz=d>.05?(user.z-tz)/d:sz
-            const str=9.5*(1-d/3)
-            pushMe(nx*str,nz*str,.95,.45)
+            const nx=d>.05?(user.x-ex)/d:sx,nz=d>.05?(user.z-ez)/d:sz
+            const str=8.5*(1-d/3.4)
+            pushMe(nx*str,nz*str,.85,.35)
+            scheduleRespawn(2.5)
           }
         }
       }
@@ -176,22 +191,24 @@ export function world({change,moveProp,dragState,select,close}){
         r.scale.setScalar(.55+k*.35)
         r.rotation.x=Math.PI/2
       }
-      effects.push({type:'tornado',id,obj:g,x:x+sx*.9,z:z+sz*.9,vx:sx*7.2,vz:sz*7.2,age:0,dur:1.45,hit:new Set()})
+      effects.push({type:'tornado',id,obj:g,x:x+sx*.9,z:z+sz*.9,vx:sx*7.5,vz:sz*7.5,age:0,dur:1.6,hit:new Set()})
     }
   }
   function explodeFireball(fx){
     const fy=floorY(fx.x,fx.z)
-    spawnRing(fx.x,fy,fx.z,'#ff6a22',3.3,.5)
-    spawnRing(fx.x,fy+.15,fx.z,'#ffe26a',2.2,.38)
+    playSfx('boom')
+    spawnRing(fx.x,fy,fx.z,'#ff6a22',3.5,.5)
+    spawnRing(fx.x,fy+.15,fx.z,'#ffe26a',2.3,.38)
     for(const {user,actor,local} of actors.values()){
       if(user.id===fx.id||user.spectator||user.offline)continue
       const d=Math.hypot(user.x-fx.x,user.z-fx.z)
-      if(d<3.3){
-        actor.kick(.78,-.72)
+      if(d<3.5){
+        actor.burn('fireball',2.5)
         if(local){
           const nx=d>.05?(user.x-fx.x)/d:Math.sin(me.a),nz=d>.05?(user.z-fx.z)/d:Math.cos(me.a)
-          const str=12.5*(1-d/3.6)
-          pushMe(nx*str,nz*str,.8,-.72)
+          const str=11.5*(1-d/3.8)
+          pushMe(nx*str,nz*str,.82,-.68)
+          scheduleRespawn(2.5)
         }
       }
     }
@@ -211,13 +228,13 @@ export function world({change,moveProp,dragState,select,close}){
         fx.obj.position.set(fx.x,floorY(fx.x,fx.z)+1.25,fx.z)
         for(const {user,actor,local} of actors.values()){
           if(user.id===fx.id||user.spectator||user.offline)continue
-          if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<.88){
-            actor.kick(.58,-.68)
-            spawnRing(user.x,floorY(user.x,user.z)+.9,user.z,'#ffe278',1.2,.28)
+          if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<.9){
+            actor.kick(.6,-.68)
+            spawnRing(user.x,floorY(user.x,user.z)+.9,user.z,'#ffe278',1.25,.28)
             if(local){
               const l=Math.hypot(fx.vx,fx.vz)||1
-              pushMe(fx.vx/l*12,fx.vz/l*12,.6,-.68)
-            }
+              pushMe(fx.vx/l*12.5,fx.vz/l*12.5,.62,-.68)
+            }else playSfx('hit')
             done=true;break
           }
         }
@@ -228,23 +245,30 @@ export function world({change,moveProp,dragState,select,close}){
         fx.obj.rotation.y+=dt*8
         for(const {user} of actors.values()){
           if(user.id===fx.id||user.spectator||user.offline)continue
-          if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<1.0){done=true;break}
+          if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<1.05){done=true;break}
         }
         if(done)explodeFireball(fx)
       }else if(fx.type==='blackhole'){
         const u=fx.age/fx.dur
-        const pulse=u<.15?u/.15:u>.88?(1-u)/.12:1
+        const pulse=u<.12?u/.12:u>.88?(1-u)/.12:1
         fx.obj.scale.setScalar(Math.max(.05,pulse))
-        fx.obj.rotation.y+=dt*5.5
-        for(const {user,local} of actors.values()){
+        fx.obj.rotation.y+=dt*6
+        for(const {user,actor,local} of actors.values()){
           if(user.id===fx.id||user.spectator||user.offline||user.sitting||user.carriedBy)continue
           const dx=fx.x-user.x,dz=fx.z-user.z,d=Math.hypot(dx,dz)
-          if(d>.45&&d<5.4&&local){
-            const pull=10.5*(1-d/6)*dt
-            vel.vx+=dx/d*pull;vel.vz+=dz/d*pull
+          if(d<6.0){
+            if(d<.9)actor.kick(.35,.22)
+            if(local && d>.28){
+              const pullSpeed=Math.min(d/Math.max(dt,.016),6.2*(1-d/6.8)+1.6)
+              const prev={x:me.x,z:me.z}
+              const stepX=dx/d*pullSpeed*dt,stepZ=dz/d*pullSpeed*dt
+              Object.assign(me,stepMove(prev,{x:me.x+stepX,z:me.z+stepZ,a:me.a+dt*3.5},me.hold))
+              target=null;route=[]
+              change()
+            }
           }
         }
-        if(done)spawnRing(fx.x,floorY(fx.x,fx.z),fx.z,'#b86bff',2.6,.4)
+        if(done)spawnRing(fx.x,floorY(fx.x,fx.z),fx.z,'#b86bff',2.8,.42)
       }else if(fx.type==='thunder'){
         fx.obj.scale.x=fx.obj.scale.z=Math.max(.05,1-fx.age/fx.dur)
       }else if(fx.type==='tornado'){
@@ -253,16 +277,20 @@ export function world({change,moveProp,dragState,select,close}){
         fx.obj.rotation.y+=dt*14
         for(const {user,actor,local} of actors.values()){
           if(user.id===fx.id||user.spectator||user.offline)continue
-          const d=Math.hypot(user.x-fx.x,user.z-fx.z)
-          if(d<2.1){
+          const dx=user.x-fx.x,dz=user.z-fx.z,d=Math.hypot(dx,dz)
+          if(d<2.6){
+            actor.spin(1.2)
             if(!fx.hit.has(user.id)){
               fx.hit.add(user.id)
-              actor.kick(.85,.5)
+              playSfx('hit')
             }
-            if(local){
+            if(local&&!me.sitting&&!me.carriedBy){
               const l=Math.hypot(fx.vx,fx.vz)||1
-              pushMe((fx.vx/l*7+(user.x-fx.x)*2.5)*dt*4,(fx.vz/l*7+(user.z-fx.z)*2.5)*dt*4,.8,.5)
-              me.a+=dt*9
+              const swirlX=-dz*.9+fx.vx/l*2.6,swirlZ=dx*.9+fx.vz/l*2.6
+              const prev={x:me.x,z:me.z}
+              Object.assign(me,stepMove(prev,{x:me.x+swirlX*dt,z:me.z+swirlZ*dt,a:me.a+dt*18},me.hold))
+              target=null;route=[]
+              change()
             }
           }
         }
@@ -397,18 +425,31 @@ export function world({change,moveProp,dragState,select,close}){
     camera.updateMatrixWorld()
   }
   function walk(dt){
+    if(respawnTimer>0){
+      respawnTimer=Math.max(0,respawnTimer-dt)
+      if(respawnTimer===0&&me&&!me.spectator&&!me.carriedBy){
+        const sx=spawnX[me.slot%spawnX.length]??0
+        const sz=me.slot<5?0.65:2.2
+        Object.assign(me,{x:sx,z:sz,a:0})
+        vel.vx=vel.vz=0;target=null;route=[]
+        spawnRing(sx,0,sz,'#ffda78',2.0,.48)
+        playSfx('spawn')
+        change()
+      }
+    }
     if(!me||me.sitting||me.spectator||me.carriedBy||isSpectatorView(view)){
       vel.vx=vel.vz=0
       return
     }
-    let moved=false
-    if(Math.hypot(vel.vx,vel.vz)>.08){
+    let moved=false,walked=false
+    if(Math.hypot(vel.vx,vel.vz)>.01){
       const prev={x:me.x,z:me.z}
       Object.assign(me,stepMove(prev,{x:me.x+vel.vx*dt,z:me.z+vel.vz*dt,a:me.a},me.hold))
-      const damp=Math.exp(-dt*4.5)
+      const damp=Math.exp(-dt*4.2)
       vel.vx*=damp;vel.vz*=damp
       moved=true
     }else vel.vx=vel.vz=0
+    if(respawnTimer>0){if(moved)change();return}
     const held=(a,b)=>+(keys.has(a)||keys.has(b))
     const turn=held('r')-held('q')
     let x=held('d','arrowright')-held('a','arrowleft')+joyX
@@ -431,18 +472,19 @@ export function world({change,moveProp,dragState,select,close}){
         nx+=(-x*c-z*s)*step/Math.max(1,l)
         nz+=(x*s-z*c)*step/Math.max(1,l)
         Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
-        moved=true
+        moved=true;if(l>=.05)walked=true
       }
     }else if(l>.001){
       nx+=x/l*step;nz+=z/l*step
       na+=angleDelta(na,Math.atan2(x,z))*(1-Math.exp(-dt*21))
       Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
-      moved=true
+      moved=true;walked=true
     }else if(turn){
       na-=turn*dt*3.3
       Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
       moved=true
     }
+    if(walked)playSfx('step')
     if(moved)change()
   }
   const vec=new T.Vector3()
@@ -470,6 +512,14 @@ export function world({change,moveProp,dragState,select,close}){
     const finalTarget=route.at(-1)||target
     cursor.visible=!!finalTarget
     if(finalTarget)cursor.position.set(finalTarget.x,floorY(finalTarget.x,finalTarget.z)+.03,finalTarget.z)
+    const eggKind=me&&!me.spectator&&!me.carriedBy&&chosen===-1?(easterEgg(me.name)):''
+    const showReticle=!!aimPoint&&(view===0||view===2)&&(eggKind==='blackhole'||eggKind==='thunder')
+    reticle.visible=showReticle
+    if(showReticle){
+      reticle.position.set(aimPoint.x,floorY(aimPoint.x,aimPoint.z)+.04,aimPoint.z)
+      reticle.material.color.set(eggKind==='thunder'?'#7df0ff':'#c48aff')
+      reticle.rotation.z=t*2.5
+    }
     dust.position.y=.16*Math.sin(t*.56)
     dust.position.x=.29*Math.sin(t*.37)
     const entries=Array.from(actors.values())
@@ -520,8 +570,8 @@ export function world({change,moveProp,dragState,select,close}){
     renderer.render(scene,camera)
   }
   requestAnimationFrame(draw)
-  const ray=new T.Raycaster(),upperPlane=new T.Plane(new T.Vector3(0,1,0),0),lowerPlane=new T.Plane(new T.Vector3(0,1,0),-LOWER_Y)
-  const ndc=new T.Vector2(),hitUp=new T.Vector3(),hitLow=new T.Vector3()
+  const ray=new T.Raycaster(),upperPlane=new T.Plane(new T.Vector3(0,1,0),0),lowerPlane=new T.Plane(new T.Vector3(0,1,0),-LOWER_Y),aimPlane=new T.Plane(new T.Vector3(0,1,0),-1)
+  const ndc=new T.Vector2(),hitUp=new T.Vector3(),hitLow=new T.Vector3(),hitAim=new T.Vector3()
   function point(e,allowLower=false){
     ndc.set(e.clientX/viewW*2-1,1-e.clientY/viewH*2)
     ray.setFromCamera(ndc,camera)
@@ -580,8 +630,31 @@ export function world({change,moveProp,dragState,select,close}){
       else fppPitch=clamp(fppPitch-(e.clientY-look.y)*.005,-1.2,.9)
       look.x=e.clientX;look.y=e.clientY
       change()
-    }else relocate(e)
+    }else if(drag){
+      relocate(e)
+    }else if(view===0||view===2){
+      const p=point(e,true)
+      let hitActor=null,bestRay=.95
+      const ro=ray.ray.origin,rd=ray.ray.direction
+      for(const {user,actor,local} of actors.values()){
+        if(local||user.spectator||user.offline)continue
+        const ax=actor.root.position.x,az=actor.root.position.z
+        for(const h of [.95,1.85]){
+          const ay=actor.root.position.y+h
+          const t=Math.max(0,(ax-ro.x)*rd.x+(ay-ro.y)*rd.y+(az-ro.z)*rd.z)
+          const d=Math.hypot(ro.x+rd.x*t-ax,ro.y+rd.y*t-ay,ro.z+rd.z*t-az)
+          if(d<bestRay){bestRay=d;hitActor={x:user.x,z:user.z}}
+        }
+      }
+      if(hitActor)aimPoint={x:hitActor.x,z:hitActor.z,ax:hitActor.x,az:hitActor.z}
+      else if(p)aimPoint={x:p.x,z:p.z,ax:p.x,az:p.z}
+      else{
+        const fallback=ray.ray.intersectPlane(upperPlane,hitUp)
+        aimPoint=fallback?{x:clamp(fallback.x,-7,12),z:clamp(fallback.z,-3.2,9.2),ax:fallback.x,az:fallback.z}:null
+      }
+    }else aimPoint=null
   }
+  canvas.onpointerleave=()=>{aimPoint=null}
   function endPointer(){
     if(drag){
       drag=null
@@ -610,6 +683,7 @@ export function world({change,moveProp,dragState,select,close}){
   }
   window.addEventListener('blur',()=>{keys.clear();joyX=joyZ=0;target=null})
   return {keys,add,remove,reset,actors,syncProps,castAbility,
+    aim(){return (view===0||view===2)&&aimPoint?{...aimPoint}:null},
     stop(){keys.clear();target=null;route=[]},
     choose(i){chosen=i;drag=null;target=null;route=[];canvas.style.cursor=i<0?'crosshair':'grab'},
     go(x,z){planRoute({x,z})},

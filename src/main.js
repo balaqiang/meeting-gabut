@@ -1,13 +1,31 @@
 import './style.css'
-import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight} from 'lucide'
+import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX} from 'lucide'
 import {world} from './world.js'
 import {costumes,hairs,accessories,tones,gestures,furniture,guestName,LIMIT,MAX_STOOLS,MAX_LAPTOPS,placement,tables,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs,easterEgg,EASTER_EGGS} from './shared.js'
+import {unlockAudio,isBgmMuted,setBgmMuted,playSfx} from './audio.js'
 
 const $=s=>document.querySelector(s)
-const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight}
+const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX}
 const isSpectator=v=>v===3||v===4
 const icon=name=>createElement(icons[name],{'aria-hidden':'true'}).outerHTML
+function updateBgmButton(){
+  const muted=isBgmMuted()
+  $('#bgm').innerHTML=icon(muted?'VolumeX':'Music')
+  $('#bgm').classList.toggle('muted',muted)
+  $('#bgm').title=muted?'Nyalakan musik latar (M)':'Matikan musik latar (M)'
+  $('#bgm').setAttribute('aria-label',muted?'Nyalakan musik latar':'Matikan musik latar')
+}
+function toggleBgm(){
+  unlockAudio()
+  const muted=setBgmMuted(!isBgmMuted())
+  updateBgmButton()
+  notify(muted?'Musik latar dimatikan':'Musik latar dinyalakan')
+}
 for(const el of document.querySelectorAll('[data-i]'))el.outerHTML=icon(el.dataset.i)
+updateBgmButton()
+$('#bgm').onclick=toggleBgm
+window.addEventListener('pointerdown',unlockAudio,{passive:true})
+window.addEventListener('keydown',unlockAudio,{passive:true})
 const defaultHints=$('#hints').innerHTML
 const panel=$('#panel'),modal=$('#modal'),action=$('#action')
 let active='',socket,room='',roomLimit=LIMIT,me,dirty=false,retry,toastTimer,chosen=-1,camera=0,profile,connected=false
@@ -109,11 +127,13 @@ function connect(code=''){
       }
       case 'entered':
         sim.add(m.user);members()
+        playSfx('join')
         notify(m.user.name+' bergabung')
         break
       case 'left':{
         const name=sim.actors.get(m.id)?.user.name
         sim.remove(m.id);members()
+        playSfx('leave')
         if(name)notify(name+' keluar')
         break
       }
@@ -129,6 +149,8 @@ function connect(code=''){
         const updateList=before.spectator!==m.user.spectator||before.name!==m.user.name||before.color!==m.user.color||before.offline!==m.user.offline
         if(entry.local){
           if(m.user.sitting||before.sitting!==m.user.sitting||before.carriedBy!==m.user.carriedBy){
+            if(before.sitting!==m.user.sitting)playSfx('sit')
+            if(before.carriedBy!==m.user.carriedBy)playSfx(m.user.carriedBy?'carry':'release')
             Object.assign(me,{x:m.user.x,z:m.user.z,a:m.user.a,sitting:m.user.sitting,seat:m.user.seat})
             sim.stop()
           }
@@ -136,6 +158,8 @@ function connect(code=''){
             Object.assign(me,m.user)
             $('#pose').classList.toggle('selected',!!me.pose)
           }
+          if(before.hold!==m.user.hold)playSfx(m.user.hold>=0?'pick':'drop')
+          if(before.carry!==(m.user.carry||''))playSfx(m.user.carry?'carry':'release')
           me.hold=m.user.hold
           me.carry=m.user.carry||''
           me.carriedBy=m.user.carriedBy||''
@@ -153,6 +177,7 @@ function connect(code=''){
       case 'spawned':
         sim.props[m.index]=m.prop
         sim.syncProps()
+        playSfx('spawn')
         if(active==='prop')controls.prop()
         notify(m.prop.name+' ditambahkan!')
         break
@@ -270,6 +295,7 @@ function gesture(i){
   if(me.hold>=0)return notify('Letakkan barang sebelum memilih gestur.')
   me.pose=i;dirty=true
   $('#pose').classList.toggle('selected',i!==0)
+  if(i!==0)playSfx('emote')
   hide()
 }
 function select(i){
@@ -372,6 +398,7 @@ function setView(i){
   if(i===4)notify('Seret untuk memutar. Gunakan dua jari atau roda mouse untuk zoom.')
   if(i===1)notify('Mode FPP (Orang pertama) · Tekan V untuk TPP')
   if(i===5)notify('Mode TPP (Orang ketiga) · Tekan V untuk FPP')
+  playSfx('view')
 }
 $('#backPlay').onclick=()=>setView(0)
 function toggleFloor(){
@@ -415,8 +442,8 @@ $('#leave').onclick=()=>{
 }
 $('#guide').onclick=()=>{
   dialog('Panduan latihan','<div class="manual">'+[
-    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gendong / turunkan pemain','C'],['Ability Easter Egg','X'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
-  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Coba ganti nama karakter ke <b>Gun</b>, <b>Fireball</b>, <b>Blackhole</b>, <b>Thunder</b>, atau <b>Tornado</b> untuk membuka kekuatan unik (tekan <b>X</b>)!</p><p>Di menu <b>Properti</b> kamu bisa spawn hingga 10 bangku & 10 laptop. Gunakan tangga atau <b>G</b> untuk ke lantai bawah.</p>')
+    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gendong / turunkan pemain','C'],['Ability Easter Egg','X'],['Mute / nyalakan musik','M'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
+  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Ganti nama karakter ke <b>Gun</b>, <b>Fireball</b>, <b>Blackhole</b>, <b>Thunder</b>, atau <b>Tornado</b>! Arahkan kursor (atau hadap kamera di FPP/TPP) lalu tekan <b>X</b> untuk tembak bebas / spawn di koordinat target. Petir & Fireball bikin gosong lalu respawn; Tornado bikin berputar-putar!</p><p>Di menu <b>Properti</b> kamu bisa spawn hingga 10 bangku & 10 laptop.</p>')
 }
 const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
 function nearestTable(){
@@ -430,29 +457,33 @@ function nearestCarryTarget(){
   for(const {user} of sim.actors.values()){
     if(user.id===me.id||user.spectator||user.offline||user.sitting||user.hold!==-1||user.carry||user.carriedBy)continue
     const d=Math.hypot(me.x-user.x,me.z-user.z)
-    if(d<=1.95&&d<dist){dist=d;best=user}
+    if(d<=2.6&&d<dist){dist=d;best=user}
   }
   return best
 }
-let lastAbility=0
+const lastAbility={}
 function useAbility(){
   const kind=easterEgg(me.name)
   if(!kind||me.spectator||me.carriedBy)return
   const now=Date.now()
-  if(now-lastAbility<EASTER_EGGS[kind].cooldown)return
-  lastAbility=now
-  let aim=me.a
-  if(kind==='gun'||kind==='fireball'){
-    const fx=Math.sin(me.a),fz=Math.cos(me.a)
-    let best=12
-    for(const {user} of sim.actors.values()){
-      if(user.id===me.id||user.spectator||user.offline)continue
-      const dx=user.x-me.x,dz=user.z-me.z,d=Math.hypot(dx,dz)
-      if(d>.3&&d<best&&(dx*fx+dz*fz)/d>.82){best=d;aim=Math.atan2(dx,dz)}
+  if(now-(lastAbility[kind]||0)<EASTER_EGGS[kind].cooldown)return
+  lastAbility[kind]=now
+  let aim=me.a,tx,tz
+  const pt=sim.aim()
+  if(pt){
+    const targetX=(kind==='blackhole'||kind==='thunder')?pt.x:(pt.ax??pt.x)
+    const targetZ=(kind==='blackhole'||kind==='thunder')?pt.z:(pt.az??pt.z)
+    const dx=targetX-me.x,dz=targetZ-me.z
+    if(Math.hypot(dx,dz)>.15){
+      aim=Math.atan2(dx,dz)
+      me.a=aim;dirty=true
     }
+    if(kind==='blackhole'||kind==='thunder'){tx=round3(pt.x);tz=round3(pt.z)}
   }
   flush()
-  send({type:'ability',kind,x:round3(me.x),z:round3(me.z),a:round3(aim)})
+  const msg={type:'ability',kind,x:round3(me.x),z:round3(me.z),a:round3(aim)}
+  if(tx!==undefined){msg.tx=tx;msg.tz=tz}
+  send(msg)
 }
 function take(index){
   flush()
@@ -520,6 +551,7 @@ window.onkeydown=e=>{
   if(key==='escape'){hide();return}
   if(e.repeat)return
   if(key==='k')return controls.camera()
+  if(key==='m')return toggleBgm()
   if(key==='v')return setView(camera===1?5:1)
   if(isSpectator(camera)||me.spectator)return
   if(key==='g')return toggleFloor()

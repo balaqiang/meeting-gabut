@@ -40,10 +40,12 @@ export function memoryStore(deliver){
       const kind=easterEgg(u.name)
       if(!kind||u.spectator||u.offline||u.carriedBy)return false
       const now=Date.now()
-      if(now-(entry.fxAt||0)<EASTER_EGGS[kind].cooldown)return true
-      entry.fxAt=now
+      entry.fxAt??={}
+      if(now-(entry.fxAt[kind]||0)<EASTER_EGGS[kind].cooldown)return true
+      entry.fxAt[kind]=now
       const pos=playerPosition({x:Number.isFinite(m.x)?m.x:u.x,z:Number.isFinite(m.z)?m.z:u.z,a:Number.isFinite(m.a)?m.a:u.a},-1)
-      deliver(code,[{packet:{type:'ability',id,kind,x:pos.x,z:pos.z,a:pos.a,ts:now}}])
+      const tx=Number.isFinite(m.tx)?m.tx:undefined,tz=Number.isFinite(m.tz)?m.tz:undefined
+      deliver(code,[{packet:{type:'ability',id,kind,x:pos.x,z:pos.z,a:pos.a,tx,tz,ts:now}}])
       return true
     },
     close(){clearInterval(timer)}
@@ -100,7 +102,7 @@ export async function firebaseStore(deliver,disconnect){
       const snap=channel.live.get(entry.user.id)
       if(!snap)continue
       if(snap.seen>entry.seen)entry.seen=snap.seen
-      if(!entry.user.sitting && !entry.user.spectator && snap.seen>(entry.liveSeen||0)){
+      if(!entry.user.sitting && !entry.user.spectator && snap.seen>=(entry.liveSeen||0)){
         applyState(entry.user,snap)
         entry.liveSeen=snap.seen
       }
@@ -124,10 +126,17 @@ export async function firebaseStore(deliver,disconnect){
         const u=entry.user
         active.add(u.id)
         const snap=live.get(u.id)
-        if(snap && !u.sitting && !u.spectator && !u.offline && !u.carriedBy && snap.seen>(entry.liveSeen||0))applyState(u,snap)
+        if(snap && !u.sitting && !u.spectator && !u.offline && !u.carriedBy && snap.seen>=(entry.liveSeen||0))applyState(u,snap)
         users.set(u.id,u)
       }
       for(const id of users.keys())if(!active.has(id))users.delete(id)
+    }
+    let liveLoaded=false,roomLoaded=false
+    function checkReady(){
+      if(liveLoaded && roomLoaded){
+        clearTimeout(timeout)
+        resolve()
+      }
     }
     function receive(snapshot){
       const row=snapshot.val()
@@ -135,8 +144,8 @@ export async function firebaseStore(deliver,disconnect){
       if(row?.payload)syncUsers(row.payload)
       if(seen===undefined){
         seen=latest
-        clearTimeout(timeout)
-        resolve()
+        roomLoaded=true
+        checkReady()
         return
       }
       if(latest<seen || latest-seen>history){
@@ -165,8 +174,8 @@ export async function firebaseStore(deliver,disconnect){
         return
       }
       if(key.startsWith('fx:')){
-        if(Date.now()-val.seen<2500){
-          deliver(code,[{packet:{type:'ability',id:val.by,kind:val.kind,x:val.x,z:val.z,a:val.a,ts:val.seen}}])
+        if(Math.abs(Date.now()-val.seen)<15000){
+          deliver(code,[{packet:{type:'ability',id:val.by,kind:val.kind,x:val.x,z:val.z,a:val.a,tx:val.tx,tz:val.tz,ts:val.seen}}])
         }
         return
       }
@@ -177,6 +186,14 @@ export async function firebaseStore(deliver,disconnect){
     function removeLive(snapshot){
       live.delete(snapshot.key)
     }
+    liveRef.once('value').then(snap=>{
+      snap.forEach(child=>{
+        const v=child.val()
+        if(child.key && v)live.set(child.key,v)
+      })
+      liveLoaded=true
+      checkReady()
+    }).catch(()=>{liveLoaded=true;checkReady()})
     ref.on('value',receive,error=>{
       clearTimeout(timeout)
       reject(error)
@@ -269,11 +286,13 @@ export async function firebaseStore(deliver,disconnect){
       const kind=easterEgg(user.name)
       if(!kind)return false
       const now=Date.now()
-      if(now-(channel.cooldowns.get(id)||0)<EASTER_EGGS[kind].cooldown)return true
-      channel.cooldowns.set(id,now)
+      const ck=id+':'+kind
+      if(now-(channel.cooldowns.get(ck)||0)<EASTER_EGGS[kind].cooldown)return true
+      channel.cooldowns.set(ck,now)
       const pos=playerPosition({x:Number.isFinite(m.x)?m.x:user.x,z:Number.isFinite(m.z)?m.z:user.z,a:Number.isFinite(m.a)?m.a:user.a},-1)
-      deliver(code,[{packet:{type:'ability',id,kind,x:pos.x,z:pos.z,a:pos.a,ts:now}}])
-      channel.queueLive('fx:'+id,{by:id,kind,x:pos.x,z:pos.z,a:pos.a,seen:now,w:workerId})
+      const tx=Number.isFinite(m.tx)?m.tx:undefined,tz=Number.isFinite(m.tz)?m.tz:undefined
+      deliver(code,[{packet:{type:'ability',id,kind,x:pos.x,z:pos.z,a:pos.a,tx,tz,ts:now}}])
+      channel.queueLive('fx:'+id,{by:id,kind,x:pos.x,z:pos.z,a:pos.a,tx:tx??null,tz:tz??null,seen:now,nonce:Math.random(),w:workerId})
       return true
     },
     pulse(code,id){
@@ -317,7 +336,7 @@ export async function firebaseStore(deliver,disconnect){
         for(const id of channel.users.keys())if(!active.has(id))channel.users.delete(id)
         for(const {packet} of committedEvents||[]){
           if(packet.type==='left'){channel.clearLive(packet.id);channel.clearLive('fx:'+packet.id)}
-          else if(packet.type==='state' && packet.user)channel.queueLive(packet.user.id,livePayload(packet.user,Date.now()))
+          else if(packet.type==='state' && packet.user && !packet.user.carriedBy)channel.queueLive(packet.user.id,livePayload(packet.user,Date.now()))
           else if(packet.type==='prop' && isMovableDecor(packet.index,committedRoom.props))channel.clearLive('p:'+packet.index)
         }
       }

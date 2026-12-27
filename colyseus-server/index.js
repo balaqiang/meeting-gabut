@@ -15,8 +15,9 @@ const httpServer = createServer((req, res) => {
     return
   }
   if (req.url === '/health' || req.url === '/') {
+    const region = process.env.CLOUD_REGION || process.env.FLY_REGION || 'local'
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ ok: true, service: 'lakon-colyseus', region: process.env.FLY_REGION || 'local' }))
+    res.end(JSON.stringify({ ok: true, service: 'lakon-colyseus', region }))
     return
   }
   res.writeHead(404).end()
@@ -34,4 +35,4 @@ const gameServer = new Server({
 gameServer.define('lakon', LakonRoom)
 
 await gameServer.listen(port, host)
-console.log(`Lakon Colyseus listening on ws://${host}:${port} (region: ${process.env.FLY_REGION || 'local'})`)
+console.log(`Lakon Colyseus listening on ws://${host}:${port} (region: ${process.env.CLOUD_REGION || process.env.FLY_REGION || 'local'})`)

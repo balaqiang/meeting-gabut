@@ -20,7 +20,47 @@ Aplikasi ini **tidak lagi menggunakan Firebase**. Arsitektur dibagi menjadi 2 la
 
 ---
 
-## 2. Deploy Server Real-time Colyseus ke Fly.io (Region Singapura `sin`)
+## 2. Deploy Server Real-time Colyseus ke Singapura
+
+### Opsi A (Direkomendasikan — Gratis & Ping ~20–45ms): Google Cloud Run (`asia-southeast1`)
+
+File [Dockerfile](./Dockerfile) dan [.dockerignore](./.dockerignore) sudah siap langsung untuk Google Cloud Run (otomatis mendengarkan `PORT` dari Cloud Run).
+
+#### Cara 1 — Langsung dari Browser (Tanpa install CLI, Auto-Deploy dari GitHub)
+1. Buka [Google Cloud Console → Cloud Run](https://console.cloud.google.com/run) (buat/pilih Google Cloud Project dan pastikan billing aktif untuk kuota *Always Free*).
+2. Klik **Deploy container → Service** (atau **Create Service**).
+3. Pilih **Continuously deploy from a repository (source or function)** → klik **Set up with Cloud Build**:
+   - Hubungkan repo GitHub `balaqiang/meeting-gabut`, branch `^master$`.
+   - **Build Type:** pilih **Dockerfile** (Source location: `/Dockerfile`).
+4. Atur konfigurasi layanan berikut (penting agar **gratis/scale-to-zero** & semua pemain masuk ke instance Colyseus yang sama):
+   - **Service name:** `meeting-gabut-colyseus`
+   - **Region:** **`asia-southeast1` (Singapore)**
+   - **Authentication:** **Allow public access / Allow unauthenticated invocations**
+   - **Service scaling:**
+     - **Minimum instances:** `0` *(scale-to-zero saat kosong → tetap dalam kuota Always Free)*
+     - **Maximum instances:** **`1`** *(WAJIB `1` agar semua pemain terhubung ke room Colyseus yang sama)*
+   - Buka **Container(s), Volumes, Networking, Security**:
+     - **Container port:** `8080` *(default Cloud Run — otomatis dibaca `process.env.PORT`)*
+     - **Memory:** `512 MiB`, **CPU:** `1`
+     - **Request timeout:** **`3600`** detik (60 menit, maksimal untuk WebSocket)
+     - **Maximum concurrent requests per instance:** `100`
+     - **Session affinity:** **Aktifkan (centang)**
+     - **Environment variables:** tambahkan `OFFLINE_GRACE_MS` = `10000` dan `CLOUD_REGION` = `asia-southeast1`
+5. Klik **Create** dan tunggu build ~1–2 menit hingga muncul URL `https://meeting-gabut-colyseus-xxxxx-as.a.run.app`.
+6. Verifikasi di browser: buka `https://<url-cloud-run-anda>/health` → harus mengembalikan `{"ok":true,"service":"lakon-colyseus","region":"asia-southeast1"}`.
+7. Ganti `https://` menjadi `wss://` lalu masukkan ke Vercel (`NEXT_PUBLIC_COLYSEUS_URL=wss://<url-cloud-run-anda>`) dan klik **Redeploy** di Vercel!
+
+#### Cara 2 — Lewat Terminal (`gcloud` CLI)
+Jika `gcloud` CLI sudah terpasang di komputer Anda:
+```powershell
+gcloud auth login
+.\scripts\deploy-cloudrun.ps1 -ProjectId "<ID-PROJECT-GCP-ANDA>"
+```
+Script [scripts/deploy-cloudrun.ps1](./scripts/deploy-cloudrun.ps1) otomatis mengaktifkan API, men-deploy dengan seluruh pengaturan optimal di atas, dan mencetak URL `wss://...` untuk Vercel.
+
+---
+
+### Opsi B (Alternatif): Fly.io (Region Singapura `sin`)
 
 File [Dockerfile](./Dockerfile) dan [fly.toml](./fly.toml) sudah disiapkan dengan `primary_region = "sin"` (Singapura) dan health check `/health`.
 

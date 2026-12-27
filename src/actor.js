@@ -147,25 +147,52 @@ export function performer(scene,user,local){
     gait+=(speed-gait)*mix
     cycle+=dt*10.4*gait
     const wave=Math.sin(cycle)*gait, breathe=Math.sin(time*2.5+user.slot)
-    // Keep the hips on the 0.93 high seat, with the knees clear of its rim.
-    hips.position.y=T.MathUtils.lerp(.85+Math.abs(wave)*.052,1.084,seated)
-    hips.position.z=.17*seated
     const table=user.hold>=4&&user.hold!==5
     const carrying=table||user.hold===5
     const pose=carrying?0:user.pose
-    const lean=pose===4?.94-.44*seated:pose===5?.23:.104*seated
+    const dance=pose===8?Math.sin(time*7.2):0
+    const hop=pose===9&&!user.sitting?Math.max(0,Math.sin(time*6.6))**2*.28:0
+    const senam=pose===13?Math.sin(time*5.2):0
+    const senamUp=.5+.5*senam
+    const jog=pose===14?Math.sin(time*10.5):0
+    const discoBeat=pose===15?Math.sin(time*3.2):0
+    const discoPhase=pose===15?Math.sin(time*6.4):0
+    const zenFloat=pose===16&&!user.sitting?.26+.11*Math.sin(time*2.2):0
+    const bounce=user.sitting?0
+      :pose===8?Math.abs(dance)*.075
+      :pose===9?hop
+      :pose===13?(senamUp-.5)*.16
+      :pose===14?Math.abs(jog)*.11
+      :pose===15?Math.abs(discoPhase)*.07
+      :pose===16?zenFloat:0
+    // Keep the hips on the 0.93 high seat, with the knees clear of its rim.
+    hips.position.y=T.MathUtils.lerp(.85+Math.abs(wave)*.052+bounce,1.084,seated)
+    hips.position.z=.17*seated
+    shade.scale.setScalar(1-Math.max(0,bounce)*.65)
+    const lean=pose===4?.94-.44*seated:pose===5?.23:pose===10?-.05:pose===9?-.08+.06*Math.sin(time*6.6):pose===14?.15:pose===16?-.04:.104*seated
+    const tilt=pose===8?.14*Math.sin(time*3.6):pose===12?.09*Math.sin(time*2.8):pose===13?.2*Math.sin(time*2.6):pose===15?.18*discoBeat:0
+    const twist=pose===8?.24*Math.sin(time*3.6):pose===14?.16*jog:pose===15?.26*discoBeat:-wave*(carrying?.035:.13)
     spine.rotation.x+=(lean-spine.rotation.x)*mix
-    spine.rotation.y=-wave*(carrying?.035:.13)
+    spine.rotation.y+=(twist-spine.rotation.y)*mix
+    spine.rotation.z+=(tilt-spine.rotation.z)*mix
     spine.scale.y=1+.012*breathe
-    const gaze=pose===5?.43:pose===3?-.22:.025*breathe+(pose===0?.39*seated:0)
+    const gaze=pose===5?.43:pose===3?-.22:pose===9?-.18:pose===10?-.08:pose===11?.14:pose===7?.06*Math.sin(time*9.5):pose===8?.08*Math.sin(time*7.2):pose===13?-.08*senamUp:pose===15?-.12*Math.abs(discoPhase):pose===16?.12+.04*Math.sin(time*2.2):.025*breathe+(pose===0?.39*seated:0)
+    const headTilt=pose===1?-.11:pose===8?-.14*Math.sin(time*3.6):pose===11?.18+.04*Math.sin(time*1.8):pose===12?.12*Math.sin(time*2.8):pose===13?-.16*Math.sin(time*2.6):pose===15?-.15*discoBeat:0
     head.rotation.x+=(gaze-head.rotation.x)*mix
-    head.rotation.z+=((pose===1?-.11:0)-head.rotation.z)*mix
-    for(const e of eyes)e.scale.y=(time+user.slot)%4.2<.115?.08:1
+    head.rotation.z+=(headTilt-head.rotation.z)*mix
+    for(const e of eyes)e.scale.y=pose===16?.1:((time+user.slot)%4.2<.115?.08:1)
     for(const {s,arm,thigh,shin,foot,forearm} of limbs){
       const bend=Math.max(0,-s*Math.cos(cycle))*.68*gait
-      thigh.rotation.x=T.MathUtils.lerp(-s*wave*.57-bend*.5,-1.51,seated)
-      shin.rotation.x=T.MathUtils.lerp(bend,1.40+s*.04*breathe,seated)
-      foot.rotation.x=T.MathUtils.lerp(-bend*.3,.23,seated)
+      const danceBend=pose===8&&!user.sitting?Math.max(0,s*dance)*.34:0
+      const hopBend=hop*2.1
+      const senamSquat=pose===13&&!user.sitting?(1-senamUp)*.55:0
+      const jogLift=pose===14&&!user.sitting?Math.max(0,s*jog):0
+      const discoLeg=pose===15&&!user.sitting?Math.max(0,s*discoPhase)*.35:0
+      const zenLeg=pose===16&&!user.sitting?1:0
+      thigh.rotation.x=T.MathUtils.lerp(-s*wave*.57-bend*.5-danceBend*.6-hopBend*.55-senamSquat*.9-jogLift*1.15-discoLeg*.5-zenLeg*1.22,-1.51,seated)
+      thigh.rotation.z=T.MathUtils.lerp((pose===13&&!user.sitting?s*senamUp*.32:0)+zenLeg*s*.42,0,seated)
+      shin.rotation.x=T.MathUtils.lerp(bend+danceBend*1.1+hopBend*1.1+senamSquat*1.6+jogLift*1.55+discoLeg*.9+zenLeg*1.65,1.40+s*.04*breathe,seated)
+      foot.rotation.x=T.MathUtils.lerp(-bend*.3-hopBend*.35-senamSquat*.45+jogLift*.35,.23,seated)
       let x=s*wave*.51,z=s*(.19+.021*breathe),elbow=-.16,side=0
       if(carrying){
         // Reach just under the near edge of the tabletop or laptop.
@@ -182,6 +209,46 @@ export function performer(scene,user,local){
       if(pose===4){x=-.52;z=s*.26;elbow=-.55;side=-s*1.02}
       if(pose===5){x=-.61;elbow=-1.95;side=-s*.68}
       if(pose===6){x=-.1;z=s*1.61;elbow=-.12}
+      if(pose===7){
+        const clap=Math.abs(Math.sin(time*9.5))
+        x=-1.02;z=s*(-.22+.26*clap);elbow=-1.18;side=-s*(.62-.34*clap)
+      }
+      if(pose===8){
+        x=-1.35+s*.65*dance;z=s*(.68+.28*Math.cos(time*7.2));elbow=-.95-.35*s*dance;side=-s*.25
+      }
+      if(pose===9){
+        const pump=Math.sin(time*8.5)
+        x=-2.45+.28*pump;z=s*(.5+.14*pump);elbow=-.32+.22*pump;side=0
+      }
+      if(pose===10){
+        if(s===-1){x=-2.05;z=-.88;elbow=-1.55;side=.78}
+        else{x=.05;z=.12;elbow=-.12;side=0}
+      }
+      if(pose===11){
+        if(s===-1){x=-1.28;z=.24;elbow=-1.72+.08*Math.sin(time*3.2);side=.56}
+        else{x=-.78;z=-.48;elbow=-1.48;side=-.36}
+      }
+      if(pose===12){
+        x=-2.85;z=s*.56;elbow=-.55;side=-s*1.25
+      }
+      if(pose===13){
+        x=-.25-2.15*senamUp;z=s*(.25+1.35*Math.sin(senamUp*Math.PI*.75));elbow=-.25-.45*(1-senamUp);side=-s*.2*senamUp
+      }
+      if(pose===14){
+        x=-.2-s*jog*.95;z=s*.24;elbow=-1.48;side=-s*.12
+      }
+      if(pose===15){
+        const activeSide=discoBeat>=0?1:-1
+        if(s===activeSide){
+          const reach=.5+.5*discoPhase
+          x=-2.45+.95*(1-reach);z=s*(.78-.45*(1-reach));elbow=-.18-.9*(1-reach);side=-s*.3*(1-reach)
+        }else{
+          x=-.18;z=s*.62;elbow=-1.35;side=-s*.72
+        }
+      }
+      if(pose===16){
+        x=-.48;z=s*(.52+.06*Math.sin(time*2.2));elbow=-1.05;side=-s*.24
+      }
       arm.rotation.x+=(x-arm.rotation.x)*mix
       arm.rotation.z+=(z-arm.rotation.z)*mix
       forearm.rotation.x+=(elbow-forearm.rotation.x)*mix

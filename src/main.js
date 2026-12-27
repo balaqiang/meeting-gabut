@@ -250,7 +250,8 @@ function joinDialog(){
   }
 }
 function options(items,selected,fn,keys=false){
-  panel.insertAdjacentHTML('beforeend',items.map((v,i)=>'<button class="option '+(i===selected?'selected':'')+'">'+v+(keys?'<kbd>'+i+'</kbd>':i===selected?'<span class="end">'+icon('Check')+'</span>':'')+'</button>').join(''))
+  const list=items.map((v,i)=>'<button class="option '+(i===selected?'selected':'')+'">'+v+(keys&&i<=9?'<kbd>'+i+'</kbd>':i===selected?'<span class="end">'+icon('Check')+'</span>':'')+'</button>').join('')
+  panel.insertAdjacentHTML('beforeend',keys?'<div class="emoteGrid">'+list+'</div>':list)
   panel.querySelectorAll('.option').forEach((b,i)=>b.onclick=()=>fn(i))
 }
 function gesture(i){
@@ -308,7 +309,7 @@ const controls={
   },
   users(){hide();active='users';members()},
   avatar,
-  pose(){show('pose','Gestur','');options(gestures,me.pose,gesture,true)},
+  pose(){show('pose','Gestur','');panel.classList.add('emotes');options(gestures,me.pose,gesture,true)},
   prop(){
     show('prop','Properti panggung','<p>Pilih meja untuk mendekati atau mengangkatnya. Geser properti lain di lantai.</p>')
     const order=[...tables,5,1,2,0,3]
@@ -393,7 +394,7 @@ $('#leave').onclick=()=>{
 }
 $('#guide').onclick=()=>{
   dialog('Panduan latihan','<div class="manual">'+[
-    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gestur / netral','1–6 / 0'],['Kamera / peran','K']
+    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
   ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Gunakan tangga di sisi kiri/kanan depan panggung atau tekan <b>G</b> untuk turun ke lantai bawah di depan panggung. Tekan <b>V</b> kapan saja untuk beralih antara mode FPP dan TPP.</p><p>Dekati meja untuk melihat tombol aksi. Hijau berarti barang bisa ditaruh. Dekatkan laptop ke meja agar menempel.</p>')
 }
 const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
@@ -448,7 +449,7 @@ window.onkeydown=e=>{
   if(isSpectator(camera)||me.spectator)return
   if(key==='g')return toggleFloor()
   if(['e','l','f'].includes(key))interact(key)
-  else if(/^[0-6]$/.test(key))gesture(+key)
+  else if(/^[0-9]$/.test(key))gesture(+key)
   else sim.keys.add(key)
 }
 window.onkeyup=e=>sim.keys.delete(e.key.toLowerCase())

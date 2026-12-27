@@ -53,6 +53,10 @@ nav button svg{width:23px;height:23px}
 .watch nav{width:max-content}
 .watch .center{width:auto}
 #panel.inventory{width:min(387px,94vw)}
+#panel.emotes{width:min(420px,94vw)}
+.emoteGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.emoteGrid .option{margin-top:0;min-height:38px;padding:0 11px;font-size:12.5px}
+.emoteGrid .option:first-child{grid-column:1 / -1}
 .inventory .option{min-height:35px;font-size:12px}
 .inventory .option:nth-child(-n+6){color:var(--gold)}
 #panel.inventory p{font-size:13px}

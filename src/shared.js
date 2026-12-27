@@ -1,7 +1,7 @@
 export const LIMIT = 10
 export const LOWER_Y = -1.83
 export const costumes = ['#ee743b','#4da8ac','#ad88db','#f5b93d','#dc5974','#6791dc','#84a653','#e8d7bb','#38b27c','#e083b8']
-export const gestures = ['Netral','Melambai','Menunjuk','Terkejut','Membungkuk','Sedih','Merentang']
+export const gestures = ['Netral','Melambai','Menunjuk','Terkejut','Membungkuk','Sedih','Merentang','Tepuk tangan','Menari','Sorak','Hormat','Mikir','Hati','Senam','Lari tempat','Joget','Meditasi']
 export const furniture = [
   {name:'Tanaman', x:-5.45,z:-1.85,a:0},
   {name:'Bangku', x:-3.95,z:-.35,a:0},

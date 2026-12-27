@@ -15,7 +15,9 @@ const offlineGrace = () => {
 export class LakonRoom extends Room {
   onCreate(options = {}) {
     this.maxClients = LIMIT
-    this.autoDispose = true
+    // Keep room alive during the offline ghost grace window so a solo or briefly
+    // disconnected player can reconnect seamlessly to the exact same room.
+    this.autoDispose = false
     this.roomId = (typeof options.code === 'string' && /^[A-HJ-NP-Z2-9]{6}$/.test(options.code))
       ? options.code
       : newCode()
@@ -89,12 +91,21 @@ export class LakonRoom extends Room {
       this.applyAction(client.sessionId, 'message', m)
     })
 
-    // Periodic ghost/stale sweep & ping sync
+    // Periodic ghost sweep & ping sync (passes live client IDs so idle players are never kicked)
     this.setSimulationInterval(() => {
       if (!this.roomState) return
       if (this.pingsDirty) this.broadcastPings()
-      this.applyAction('', 'expire')
+      this.sweepAndDispose()
     }, 3000)
+  }
+
+  sweepAndDispose() {
+    if (!this.roomState) return
+    const activeIds = new Set(this.clients.map(c => c.sessionId))
+    this.applyAction('', 'expire', { activeIds })
+    if (this.clients.length === 0 && (!this.roomState || this.roomState.users.length === 0)) {
+      this.disconnect().catch(() => {})
+    }
   }
 
   broadcastPings() {
@@ -185,10 +196,12 @@ export class LakonRoom extends Room {
       const grace = offlineGrace()
       const timer = setTimeout(() => {
         this.ghostTimers.delete(timer)
-        if (this.roomState) this.applyAction('', 'expire')
+        this.sweepAndDispose()
       }, grace + 120)
       timer.unref()
       this.ghostTimers.add(timer)
+    } else if (this.clients.length === 0 && this.roomState.users.length === 0) {
+      this.disconnect().catch(() => {})
     }
   }
 

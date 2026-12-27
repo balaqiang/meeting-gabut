@@ -253,3 +253,41 @@ test('Room venues (moon, mars), owner switching, low-gravity Y sync, and player 
   const pings = await b.read('pings')
   assert.equal(pings.map[a.welcome.user.id], 37)
 })
+
+test('Solo player stays alive in room during disconnect grace period and reconnects seamlessly with token', { timeout: 8000 }, async t => {
+  const port = 2580
+  const srv = spawn(process.execPath, ['colyseus-server/index.js'], {
+    cwd: new URL('../', import.meta.url),
+    env: { ...process.env, HOST: '127.0.0.1', COLYSEUS_PORT: String(port), OFFLINE_GRACE_MS: '2500' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true
+  })
+  t.after(async () => {
+    if (srv.exitCode === null && !srv.killed) {
+      const exited = once(srv, 'exit')
+      srv.kill()
+      await exited
+    }
+  })
+  await waitForReady(srv)
+  const url = `ws://127.0.0.1:${port}`
+
+  // Solo player creates a Moon room and moves
+  const a = await connectGuest(t, '', { venue: 'moon' }, url)
+  const code = a.welcome.code
+  const token = a.welcome.token
+  a.send({ type: 'state', x: 2.2, z: -0.8, a: 1.1, name: 'Astronot' })
+  await new Promise(r => setTimeout(r, 80))
+
+  // Simulate abrupt network disconnect (close WebSocket)
+  a.room.connection.close()
+  await new Promise(r => setTimeout(r, 250))
+
+  // Reconnect with same room code + token -> room is still alive and revives the exact character!
+  const revived = await connectGuest(t, code, { token }, url)
+  assert.equal(revived.welcome.code, code)
+  assert.equal(revived.welcome.venue, 'moon')
+  assert.equal(revived.welcome.user.name, 'Astronot')
+  assert.equal(revived.welcome.user.offline, false)
+  assert.equal(revived.welcome.user.slot, a.welcome.user.slot)
+})

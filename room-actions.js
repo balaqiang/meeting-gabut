@@ -207,18 +207,20 @@ export function changeRoom(current,code,id,action,m){
       emit({type:'owner',ownerId:room.ownerId})
     }
   }
-  // Expire abandoned guests or ghosts whose reconnect grace window elapsed.
+  // Expire only disconnected ghosts whose reconnect grace window elapsed.
+  // Never kick actively connected WebSocket clients just for standing still.
+  const activeIds=m?.activeIds instanceof Set?m.activeIds:null
   const removed=[]
   room.users=room.users.filter(entry=>{
     const ghostExpired=entry.offlineAt && (now-entry.offlineAt>=grace)
-    const stale=!entry.offlineAt && (now-entry.seen>=70000)
-    if(!ghostExpired && !stale)return true
+    const orphaned=!entry.offlineAt && activeIds && !activeIds.has(entry.user.id)
+    if(!ghostExpired && !orphaned)return true
     removed.push(entry.user)
     return false
   })
   for(const gone of removed){
     releaseCarry(room,gone,emit)
-    emit({type:'left',id:gone.id})
+    emit({type:'left',id:gone.id},{except:gone.id})
     emit({type:'expired'},{to:gone.id})
   }
   if(removed.length)ensureOwner()
@@ -234,7 +236,7 @@ export function changeRoom(current,code,id,action,m){
       const prior=entry.user.id
       releaseCarry(room,entry.user,emit)
       room.users.splice(room.users.indexOf(entry),1)
-      emit({type:'left',id:prior},{except:prior})
+      emit({type:'left',id:prior},{except:id})
       if(prior!==id)emit({type:'expired'},{to:prior})
     }
     const users=room.users.map(item=>item.user)

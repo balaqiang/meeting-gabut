@@ -237,8 +237,9 @@ export function initLakon(){
         $('#pose').classList.toggle('selected',!!me.pose)
         members()
         sendPing()
-        if(!resume&&roomVenue==='moon')notify('Lokasi Bulan aktif! Tekan Spasi untuk loncat & melayang.')
-        else if(!resume&&roomVenue==='mars')notify('Lokasi Mars aktif! Hati-hati badai debu Mars.')
+        if(resume)notify('Terhubung kembali!')
+        else if(roomVenue==='moon')notify('Lokasi Bulan aktif! Tekan Spasi untuk loncat & melayang.')
+        else if(roomVenue==='mars')notify('Lokasi Mars aktif! Hati-hati badai debu Mars.')
         break
       }
       case 'entered':
@@ -247,6 +248,7 @@ export function initLakon(){
         notify(m.user.name+' bergabung')
         break
       case 'left':{
+        if(m.id===me?.id)break
         const name=sim.actors.get(m.id)?.user.name
         sim.remove(m.id);members()
         playSfx('leave')
@@ -341,21 +343,67 @@ export function initLakon(){
     }
   }
 
-  let intentionalLeave=false
-  async function connect(code='',limit,venue){
+  let intentionalLeave=false,connectSeq=0,isReconnecting=false
+  function scheduleReconnect(targetCode,limit,venue){
     clearTimeout(retry)
+    isReconnecting=true
+    const wait=Math.min(delay,4000)
+    delay=Math.min(delay*1.7,4000)
+    retry=setTimeout(()=>connect(targetCode,limit,venue,{reconnect:true}),wait+Math.random()*250)
+  }
+  function triggerImmediateReconnect(){
+    if(connected||intentionalLeave||!room)return
+    delay=350
+    clearTimeout(retry)
+    connect(room,roomLimit,roomVenue,{reconnect:true})
+  }
+  async function connect(code='',limit,venue,{reconnect=false}={}){
+    clearTimeout(retry)
+    const seq=++connectSeq
     if(colyseusRoom){
-      intentionalLeave=true
-      endSessionApi(false)
-      try{await colyseusRoom.leave()}catch{}
+      const old=colyseusRoom
       colyseusRoom=null
       connected=false
+      if(!reconnect){
+        intentionalLeave=true
+        endSessionApi(false)
+      }
+      try{await old.leave()}catch{}
     }
+    if(seq!==connectSeq)return
     intentionalLeave=false
+    isReconnecting=reconnect
+    const targetCode=(code||'').trim().toUpperCase()
+    const opts={
+      token:targetCode&&targetCode===room?token:undefined,
+      limit:limit||roomLimit,
+      venue:venue?validVenue(venue):roomVenue
+    }
     try{
-      const opts={token:code&&code===room?token:undefined,limit,venue:venue?validVenue(venue):undefined}
-      const r=code?await colyseus.joinById(code,opts):await colyseus.create('lakon',opts)
+      let r
+      if(targetCode){
+        try{
+          r=await colyseus.joinById(targetCode,opts)
+        }catch(joinErr){
+          // During auto-reconnect, if the room was disposed after everyone disconnected,
+          // recreate the exact same room code so the player returns seamlessly.
+          const msg=String(joinErr?.message||joinErr||'')
+          const notFound=/not found|4212|404/i.test(msg)
+          if(reconnect&&notFound){
+            r=await colyseus.create('lakon',{code:targetCode,limit:opts.limit,venue:opts.venue})
+          }else{
+            throw joinErr
+          }
+        }
+      }else{
+        r=await colyseus.create('lakon',opts)
+      }
+      if(seq!==connectSeq){
+        try{await r.leave()}catch{}
+        return
+      }
       colyseusRoom=r
+      isReconnecting=false
       r.onMessage('pkt',handlePacket)
       r.onMessage('pong',data=>{
         if(typeof data?.t!=='number')return
@@ -383,30 +431,35 @@ export function initLakon(){
       })
       r.onLeave(()=>{
         if(colyseusRoom!==r)return
+        colyseusRoom=null
         connected=false
         $('#status').className=''
         if(intentionalLeave)return
         notify('Koneksi terputus. Menyambungkan kembali…')
-        retry=setTimeout(()=>connect(room||code,limit,venue),delay+Math.random()*400)
-        delay=Math.min(delay*2,15000)
+        delay=350
+        scheduleReconnect(room||targetCode,roomLimit,roomVenue)
       })
     }catch(err){
+      if(seq!==connectSeq)return
       connected=false
       $('#status').className=''
-      if(code){
+      if(reconnect){
+        notify('Menyambungkan kembali ke ruang '+(targetCode||room)+'…')
+        scheduleReconnect(targetCode||room,opts.limit,opts.venue)
+      }else if(targetCode){
         if(!modal.open||!$('#error'))joinDialog()
         $('#error').textContent='Ruang tidak ditemukan atau penuh. Periksa kode ruang.'
       }else{
         notify('Gagal terhubung ke server Colyseus. Mencoba lagi…')
-        retry=setTimeout(()=>connect(code,limit,venue),delay+Math.random()*400)
-        delay=Math.min(delay*2,15000)
+        scheduleReconnect('',opts.limit,opts.venue)
       }
     }
   }
 
   function switchRoom(code='',limit,venue){
     if(code&&code===room&&connected){modal.close();hide();return}
-    connect(code,limit,venue)
+    delay=400
+    connect(code,limit,venue,{reconnect:false})
   }
 
   function members(){
@@ -838,10 +891,15 @@ export function initLakon(){
     endSessionApi(true)
     colyseusRoom?.leave().catch(()=>{})
   }
+  const onVisible=()=>{
+    if(!document.hidden)triggerImmediateReconnect()
+  }
   window.addEventListener('keydown',onKeyDown)
   window.addEventListener('keyup',onKeyUp)
   document.addEventListener('pointerdown',onDocPointer)
   window.addEventListener('pagehide',onPageHide)
+  window.addEventListener('online',triggerImmediateReconnect)
+  document.addEventListener('visibilitychange',onVisible)
 
   connect(new URLSearchParams(location.search).get('r')?.toUpperCase())
 
@@ -854,6 +912,8 @@ export function initLakon(){
     window.removeEventListener('keyup',onKeyUp)
     document.removeEventListener('pointerdown',onDocPointer)
     window.removeEventListener('pagehide',onPageHide)
+    window.removeEventListener('online',triggerImmediateReconnect)
+    document.removeEventListener('visibilitychange',onVisible)
     window.removeEventListener('pointerdown',unlockAudio)
     window.removeEventListener('keydown',unlockAudio)
     endSessionApi(true)

@@ -471,7 +471,7 @@ export function world({change,moveProp,dragState,select,close,onScore}){
         change()
       }
     }
-    if(!me||me.sitting||me.spectator||me.carriedBy||isSpectatorView(view)){
+    if(!me||!actors.has(me.id)||me.sitting||me.spectator||me.carriedBy||isSpectatorView(view)){
       vel.vx=vel.vz=0;velY=0;coyote=0
       return
     }

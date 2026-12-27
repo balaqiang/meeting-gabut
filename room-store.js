@@ -23,6 +23,8 @@ export function memoryStore(deliver){
 
 export function storageMode(env){
   if(env.FIREBASE_DATABASE_EMULATOR_HOST)return 'firebase'
+  // Local web settings alone do not provide Admin credentials.
+  if(!env.VERCEL && env.FIREBASE_APP_ID && !env.FIREBASE_CLIENT_EMAIL && !env.FIREBASE_PRIVATE_KEY)return 'memory'
   const keys=['FIREBASE_DATABASE_URL','FIREBASE_PROJECT_ID','FIREBASE_CLIENT_EMAIL','FIREBASE_PRIVATE_KEY']
   if(keys.every(key=>env[key]))return 'firebase'
   return env.VERCEL||keys.some(key=>env[key])?'missing':'memory'

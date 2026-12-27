@@ -1,0 +1,12 @@
+node_modules
+dist
+.test-output
+.env*
+*.zip
+*.png
+*.log
+tests
+.vercel
+*firebase-adminsdk*.json
+*serviceAccount*.json
+.firebase

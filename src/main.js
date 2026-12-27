@@ -1,0 +1,378 @@
+import './style.css'
+import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight} from 'lucide'
+import {world} from './world.js'
+import {costumes,gestures,furniture,guestName,LIMIT,placement,tables} from './shared.js'
+
+const $=s=>document.querySelector(s)
+const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight}
+const icon=name=>createElement(icons[name],{'aria-hidden':'true'}).outerHTML
+for(const el of document.querySelectorAll('[data-i]'))el.outerHTML=icon(el.dataset.i)
+const defaultHints=$('#hints').innerHTML
+const panel=$('#panel'),modal=$('#modal'),action=$('#action')
+let active='',socket,room='',me,dirty=false,retry,toastTimer,chosen=-1,camera=0,profile,connected=false
+const send=msg=>{if(socket?.readyState===1)socket.send(JSON.stringify(msg))}
+function notify(text){
+  clearTimeout(toastTimer)
+  $('#toast').textContent=text
+  $('#toast').classList.add('show')
+  toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3300)
+}
+const changedProps=new Map()
+const sim=world({change(){dirty=true},moveProp,select,close(){
+  if(active==='move')return false
+  const closed=!!active
+  hide()
+  return closed
+}})
+function moveProp(i,p){
+  if(i>=4)return
+  if(i===1&&Array.from(sim.actors.values()).some(e=>e.user.sitting))return notify('Bangku sedang ditempati.')
+  Object.assign(sim.props[i],p)
+  changedProps.set(i,p)
+}
+function flush(){
+  if(!connected||!me)return
+  if(dirty){send({type:'state',...me});dirty=false}
+  for(const [index,p] of changedProps)send({type:'prop',index,...p})
+  changedProps.clear()
+}
+setInterval(flush,75)
+let token,delay=800
+function connect(code=''){
+  clearTimeout(retry)
+  const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/room')
+  ws.onopen=()=>{if(socket===ws)send({type:'join',code,token:code===room?token:undefined})}
+  ws.onmessage=event=>{
+    if(ws!==socket)return
+    const m=JSON.parse(event.data)
+    switch(m.type){
+      case 'config':
+        dialog('Konfigurasi server','<p id="configInfo"></p>')
+        $('#configInfo').textContent=m.message
+        break
+      case 'welcome':{
+        clearTimeout(toastTimer);$('#toast').classList.remove('show')
+        const resume=me&&!connected&&room===m.code
+        const previous=me
+        delay=800;token=m.token
+        connected=true
+        me=m.user;room=m.code;chosen=-1
+        $('#pose').classList.remove('selected')
+        dirty=false;changedProps.clear()
+        if(resume){
+          const {x,z,a,color,name,hair,pose}=previous
+          Object.assign(me,{x,z,a,color,name,hair,pose})
+          dirty=true;flush()
+        }else if(profile){Object.assign(me,profile);dirty=true}
+        history.replaceState(null,'','?r='+room)
+        $('#status').className='online'
+        $('#code').textContent=room
+        hide();modal.close();modal.replaceChildren()
+        sim.reset(me,m.users,m.props)
+        setView(resume?camera:0)
+        $('#pose').classList.toggle('selected',!!me.pose)
+        members()
+        break
+      }
+      case 'entered':
+        sim.add(m.user);members()
+        notify(m.user.name+' bergabung')
+        break
+      case 'left':{
+        const name=sim.actors.get(m.id)?.user.name
+        sim.remove(m.id);members()
+        if(name)notify(name+' keluar')
+        break
+      }
+      case 'state':{
+        const entry=sim.actors.get(m.user.id)
+        if(!entry)break
+        const before=entry.user
+        if(m.user.sitting){
+          changedProps.delete(1)
+          Object.assign(sim.props[1],{x:m.user.x,z:m.user.z})
+        }
+        const updateList=before.spectator!==m.user.spectator||before.name!==m.user.name||before.color!==m.user.color
+        if(entry.local){
+          if(m.user.sitting||before.sitting!==m.user.sitting){
+            Object.assign(me,{x:m.user.x,z:m.user.z,a:m.user.a,sitting:m.user.sitting})
+            sim.stop()
+          }
+          if(before.spectator!==m.user.spectator){
+            Object.assign(me,m.user)
+            $('#pose').classList.toggle('selected',!!me.pose)
+          }
+          me.hold=m.user.hold
+          if(me.hold!==-1||me.sitting)hide()
+        }else Object.assign(entry.user,m.user)
+        if(updateList)members()
+        break
+      }
+      case 'prop': if(!changedProps.has(m.index))Object.assign(sim.props[m.index],m.prop);break
+      case 'notice': notify(m.message);break
+      case 'error':
+        if(!modal.open||!$('#error'))joinDialog()
+        $('#error').textContent=m.message
+        break
+    }
+  }
+  ws.onclose=()=>{
+    if(ws!==socket)return
+    connected=false
+    $('#status').className=''
+    notify('Koneksi terputus. Menyambungkan kembali…')
+    retry=setTimeout(()=>connect(room||code),delay+Math.random()*400)
+    delay=Math.min(delay*2,15000)
+  }
+}
+function switchRoom(code=''){
+  if(code&&code===room&&connected){modal.close();hide();return}
+  if(socket?.readyState===1)send({type:'join',code})
+  else connect(code)
+}
+function members(){
+  $('#count').textContent=sim.actors.size
+  if(active!=='users')return
+  show('users','Pemain · '+sim.actors.size+' / '+LIMIT,Array.from(sim.actors.values(),({user,local})=>
+    '<div class="member"><span class="dot" style="background:'+costumes[user.color]+'"></span><b>'+user.name+(local?' (kamu)':'')+'</b>'+(user.spectator?'Penonton':'Pemain')+'</div>').join('')+
+    '<button class="gold wide" id="more">'+icon('UserRoundPlus')+'Undang pemain</button>')
+  $('#more').onclick=invite
+}
+function hide(){
+  $('#'+(active||'panel'))?.classList.remove('on')
+  panel.hidden=true;panel.replaceChildren();active=''
+  if(chosen>=0){chosen=-1;sim.choose(-1)}
+}
+function heading(title,exit=true){
+  return '<div class="head"><h2>'+title+'</h2>'+(exit?'<button aria-label="Tutup" class="close">'+icon('X')+'</button>':'')+'</div>'
+}
+function show(id,title,html){
+  if(active!==id)hide()
+  active=id
+  panel.hidden=false
+  panel.className=id==='rooms'?'top':id==='users'?'top right':id==='move'?'moving':''
+  $('#'+id)?.classList.add('on')
+  panel.innerHTML=heading(title)+html
+  panel.querySelector('.close').onclick=hide
+}
+function dialog(title,html){
+  hide();sim.stop()
+  modal.innerHTML=heading(title,connected)+html
+  if(connected)modal.querySelector('.close').onclick=()=>modal.close()
+  if(!modal.open)modal.showModal()
+}
+modal.oncancel=e=>{if(!connected)e.preventDefault()}
+modal.onclick=e=>{if(e.target===modal&&connected){
+  const r=modal.getBoundingClientRect()
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)modal.close()
+}}
+async function copy(text,button){
+  try{await navigator.clipboard.writeText(text)}
+  catch{
+    const field=document.createElement('textarea')
+    field.value=text
+    ;(modal.open?modal:document.body).append(field)
+    field.select()
+    const ok=document.execCommand('copy')
+    field.remove()
+    if(!ok){if($('#share'))$('#share').select();return}
+  }
+  if(button){
+    const old=button.innerHTML
+    button.innerHTML=icon('Check')+'Tersalin'
+    setTimeout(()=>button.innerHTML=old,1700)
+  }else notify('Kode ruang disalin')
+}
+function invite(){
+  if(!connected)return
+  dialog('Undang pemain','<p>Bagikan tautan atau kode ini. Temanmu bisa langsung masuk tanpa akun.</p><div class="split"><b class="invitecode">'+room+'</b><button class="soft" id="copyCode">'+icon('Copy')+'Salin kode</button></div><input id="share" aria-label="Tautan ruang" readonly><button class="gold wide" id="link">'+icon('Link')+'Salin tautan</button><p id="localNote"></p>')
+  $('#share').value=location.href
+  $('#share').onclick=e=>e.target.select()
+  $('#link').onclick=e=>copy(location.href,e.currentTarget)
+  $('#copyCode').onclick=e=>copy(room,e.currentTarget)
+  if(['localhost','127.0.0.1'].includes(location.hostname))$('#localNote').textContent='Alamat localhost hanya berlaku di perangkat ini. Gunakan alamat server HTTPS untuk latihan jarak jauh.'
+}
+function joinDialog(){
+  dialog('Gabung ruang','<form><label for="joinCode">Kode ruang</label><input id="joinCode" placeholder="6 karakter" required maxlength="6" autocomplete="off"><div id="error"></div><button class="gold wide">Gabung</button></form><button id="newRoom" class="soft wide">'+icon('Plus')+'Buat ruang baru</button>')
+  $('#joinCode').focus()
+  $('#newRoom').onclick=()=>switchRoom()
+  modal.querySelector('form').onsubmit=e=>{
+    e.preventDefault()
+    const code=$('#joinCode').value.trim().toUpperCase()
+    if(code.length!==6){$('#error').textContent='Masukkan enam karakter.';return}
+    switchRoom(code)
+  }
+}
+function options(items,selected,fn,keys=false){
+  panel.insertAdjacentHTML('beforeend',items.map((v,i)=>'<button class="option '+(i===selected?'selected':'')+'">'+v+(keys?'<kbd>'+i+'</kbd>':i===selected?'<span class="end">'+icon('Check')+'</span>':'')+'</button>').join(''))
+  panel.querySelectorAll('.option').forEach((b,i)=>b.onclick=()=>fn(i))
+}
+function gesture(i){
+  if(me.hold>=0)return notify('Letakkan barang sebelum memilih gestur.')
+  me.pose=i;dirty=true
+  $('#pose').classList.toggle('selected',i!==0)
+  hide()
+}
+function select(i){
+  if(i>=4){
+    hide()
+    if(distance(i)>2.15){
+      if(me.sitting)return notify('Berdiri dahulu untuk mendekati barang.')
+      const prop=sim.props[i]
+      if(camera===1)setView(0)
+      sim.go(prop.x,prop.z+(prop.z>1.8?-1.4:1.4))
+      return notify('Menuju '+prop.name.toLowerCase())
+    }
+    return take(i)
+  }
+  if(camera===1)setView(0)
+  show('move',furniture[i].name,'<p>Geser atau ketuk lantai untuk memindahkan.</p><div class="row"><button class="soft" id="rotate">'+icon('RotateCw')+'Putar</button><button class="gold" id="done">Selesai</button></div>')
+  chosen=i;sim.choose(i)
+  $('#rotate').onclick=()=>moveProp(i,{...sim.props[i],a:sim.props[i].a+Math.PI/4})
+  $('#done').onclick=hide
+}
+function avatar(){
+  const hairs=['Ikal','Cepol','Bob']
+  show('avatar','Karakter saya','<form><label for="name">Nama panggung</label><input id="name" maxlength="18" required><label>Warna baju</label><div class="row swatches">'+costumes.map((c,i)=>'<button type="button" aria-label="Warna '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Gaya rambut</label><div class="row hair">'+hairs.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><button class="gold wide">Simpan</button></form>')
+  $('#name').value=me.name
+  for(const [key,selector] of [['color','.swatches'],['hair','.hair']]){
+    const buttons=panel.querySelectorAll(selector+' button')
+    buttons[me[key]].classList.add('selected')
+    buttons.forEach((button,i)=>button.onclick=()=>{
+      buttons[me[key]].classList.remove('selected')
+      button.classList.add('selected')
+      me[key]=i;dirty=true
+    })
+  }
+  panel.querySelector('form').onsubmit=e=>{
+    e.preventDefault()
+    me.name=guestName($('#name').value)||me.name
+    profile={name:me.name,hair:me.hair,color:me.color}
+    dirty=true;hide()
+  }
+}
+const controls={
+  rooms(){
+    show('rooms','Ruang latihan','<button class="option" id="create">'+icon('Plus')+'Buat ruang baru</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
+    $('#create').onclick=()=>switchRoom()
+    $('#join').onclick=joinDialog
+  },
+  users(){hide();active='users';members()},
+  avatar,
+  pose(){show('pose','Gestur','');options(gestures,me.pose,gesture,true)},
+  prop(){
+    show('prop','Properti panggung','<p>Pilih meja untuk mendekati atau mengangkatnya. Geser properti lain di lantai.</p>')
+    const order=[...tables,5,1,2,0,3]
+    options(order.map(i=>sim.props[i].name+(i>=4?' · '+(sim.props[i].x>7.5?'Samping':'Panggung'):'')),-1,n=>select(order[n]))
+    panel.classList.add('inventory')
+  },
+  camera(){
+    show('camera','Sudut kamera','')
+    options(['Panggung','POV pemain','Dari atas','Penonton','Kamera bebas'],camera,setView)
+    panel.querySelectorAll('.option').forEach((b,i)=>b.dataset.view=i)
+    panel.insertAdjacentHTML('beforeend','<p>Penonton dan kamera bebas menyembunyikan karaktermu dan melepaskan barang.</p>')
+  }
+}
+for(const [key,fn] of Object.entries(controls))$('#'+key).onclick=()=>{if(connected)active===key?hide():fn()}
+$('#copy').onclick=()=>copy(room)
+$('#invite').onclick=invite
+function setView(i){
+  hide()
+  const spectate=i>=3
+  if(spectate!==!!me.spectator||spectate!==(camera>=3)){
+    flush()
+    send({type:'spectate',value:spectate})
+  }
+  camera=i;sim.camera(i)
+  document.body.dataset.view=i
+  document.body.classList.toggle('watch',spectate)
+  $('#backPlay').hidden=!spectate
+  $('#hints').innerHTML=i===4?'Seret untuk memutar · Gulir untuk zoom · Seret kanan untuk geser':i===3?'Kursi penonton':i===1?'WASD untuk jalan · Seret untuk melihat':defaultHints
+  if(i===4)notify('Seret untuk memutar. Gunakan dua jari atau roda mouse untuk zoom.')
+  if(i===1)notify('Seret untuk melihat sekeliling')
+}
+$('#backPlay').onclick=()=>setView(0)
+$('#wings').onclick=()=>{
+  if(!connected||me.sitting)return notify('Berdiri dahulu untuk berjalan.')
+  hide()
+  if(camera===1)setView(0)
+  const back=me.x>7.5
+  sim.go(back?2.1:8.55,1.32)
+  notify(back?'Menuju panggung':'Menuju area samping')
+}
+$('#expand').onclick=async()=>{
+  try{if(document.fullscreenElement)await document.exitFullscreen()
+  else await document.documentElement.requestFullscreen()}catch{notify('Layar penuh tidak tersedia pada perangkat ini.')}
+}
+document.onfullscreenchange=()=>$('#expand').innerHTML=icon(document.fullscreenElement?'Minimize':'Maximize')
+$('#leave').onclick=()=>{
+  dialog('Keluar ruang?','<p>Kamu bisa kembali menggunakan kode '+room+'.</p><div class="actions"><button class="soft" id="cancel">Batal</button><button class="danger" id="exit">Keluar</button></div>')
+  $('#cancel').onclick=()=>modal.close()
+  $('#exit').onclick=()=>{
+    clearTimeout(retry);connected=false;socket?.close();socket=null;room='';token=null
+    history.replaceState(null,'','/')
+    $('#status').className='';$('#code').textContent='······'
+    for(const id of sim.actors.keys())sim.remove(id)
+    me=null;members();joinDialog()
+  }
+}
+$('#guide').onclick=()=>{
+  dialog('Panduan latihan','<div class="manual">'+[
+    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gestur / netral','1–6 / 0'],['Kamera / peran','K']
+  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Dekati meja untuk melihat tombol aksi. Hijau berarti barang bisa ditaruh. Dekatkan laptop ke meja agar menempel.</p><p>Tombol Samping membawamu ke tiga meja cadangan. Di ponsel, pakai joystick dan tombol putar. Ketuk kode ruang untuk membuat atau bergabung ke ruang lain.</p>')
+}
+const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
+function nearestTable(){
+  return tables.reduce((best,i)=>distance(i)<distance(best)?i:best)
+}
+function take(index){
+  flush()
+  send(me.hold>=0?{type:'drop'}:{type:'take',index})
+}
+function interact(k){
+  if(!connected)return
+  if(k==='f'){flush();send({type:'sit'});return}
+  const table=nearestTable()
+  take(k==='l'||(distance(table)>2.15&&distance(5)<=2.15)?5:table)
+}
+let previous='',wing
+setInterval(()=>{
+  const actions=[]
+  if(connected&&wing!==(me.x>7.5)){
+    wing=me.x>7.5
+    $('#wings').innerHTML=icon(wing?'ArrowLeftFromLine':'ArrowRightFromLine')+'<span>'+(wing?'Panggung':'Samping')+'</span>'
+  }
+  if(connected&&!active&&!modal.open&&camera<3&&!me.spectator){
+    if(me.sitting)actions.push(['f','Berdiri'])
+    else if(me.hold>=0){
+      const p=placement(me,sim.props,me.hold)
+      actions.push(['e',p.valid?(p.onTable?'Taruh di meja':'Letakkan '+furniture[me.hold].name.toLowerCase()):'Posisi tidak pas'])
+    }else{
+      const table=nearestTable()
+      if(distance(table)<=2.15)actions.push(['e','Bawa '+furniture[table].name.toLowerCase()])
+      if(distance(5)<=2.15)actions.push(['l','Bawa laptop'])
+      if(distance(1)<=1.55)actions.push(['f','Duduk'])
+    }
+  }
+  const html=actions.map(([key,text])=>'<button data-key="'+key+'"><kbd>'+key.toUpperCase()+'</kbd>'+text+'</button>').join('')
+  if(previous!==html){previous=html;action.innerHTML=html}
+},100)
+action.onclick=e=>{const b=e.target.closest('button');if(b)interact(b.dataset.key)}
+window.onkeydown=e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey||modal.open||e.target.tagName==='INPUT'||!connected)return
+  const key=e.key.toLowerCase()
+  if(key==='escape'){hide();return}
+  if(e.repeat)return
+  if(key==='k')return controls.camera()
+  if(camera>=3||me.spectator)return
+  if(['e','l','f'].includes(key))interact(key)
+  else if(/^[0-6]$/.test(key))gesture(+key)
+  else sim.keys.add(key)
+}
+window.onkeyup=e=>sim.keys.delete(e.key.toLowerCase())
+document.addEventListener('pointerdown',e=>{
+  if(active&&!panel.contains(e.target)&&!e.target.closest('header,footer,#stage'))hide()
+})
+window.addEventListener('pagehide',()=>{socket?.close()})
+window.addEventListener('pageshow',e=>{if(e.persisted)connect(room)})
+connect(new URLSearchParams(location.search).get('r')?.toUpperCase())

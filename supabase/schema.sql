@@ -35,3 +35,8 @@ create index if not exists idx_sessions_player on public.sessions (player_id, st
 -- Kunci akses anonim langsung; hanya Next.js API (service_role) yang baca/tulis.
 alter table public.players enable row level security;
 alter table public.sessions enable row level security;
+
+-- Berikan izin eksplisit hanya ke role service_role (dipakai server Next.js via Secret Key).
+grant usage on schema public to service_role;
+grant select, insert, update, delete on table public.players to service_role;
+grant select, insert, update, delete on table public.sessions to service_role;

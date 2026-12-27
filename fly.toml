@@ -1,4 +1,4 @@
-app = "lakon-colyseus-sg"
+app = "meeting-gabut"
 primary_region = "sin"
 
 [build]

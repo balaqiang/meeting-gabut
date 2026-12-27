@@ -38,12 +38,12 @@ File [Dockerfile](./Dockerfile) dan [fly.toml](./fly.toml) sudah disiapkan denga
    fly auth login
    ```
 3. (Opsional) Ubah nama `app = "lakon-colyseus-sg"` di [fly.toml](./fly.toml) jika nama tersebut sudah dipakai orang lain (harus unik global di Fly.io).
-4. Buat aplikasi di region Singapura (`sin`) dan deploy:
+4. Buat aplikasi di region Singapura (`sin`) dan deploy dengan **1 mesin** (`--ha=false` penting agar semua pemain selalu terhubung ke instance Colyseus yang sama):
    ```bash
    fly apps create <nama-app-unik-anda>
-   fly deploy --region sin
+   fly deploy --primary-region sin --ha=false
    ```
-   *(Pastikan field `app` di [fly.toml](./fly.toml) sama dengan `<nama-app-unik-anda>`.)*
+   *(Pastikan field `app` di [fly.toml](./fly.toml) sama dengan `<nama-app-unik-anda>`. Flag `--primary-region sin` opsional karena `primary_region = "sin"` sudah terpasang di `fly.toml`.)*
 5. Verifikasi server hidup dengan membuka:
    ```text
    https://<nama-app-unik-anda>.fly.dev/health

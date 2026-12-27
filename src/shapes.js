@@ -47,18 +47,24 @@ export function texture(w,h,draw){
   map.anisotropy=4
   return map
 }
-const soft=texture(128,128,c=>{
-  const g=c.createRadialGradient(64,64,0,64,64,64)
-  for(const [u,a] of [[0,1],[0.28,0.66],[0.6,0.18],[1,0]])g.addColorStop(u,'rgba(255,255,255,'+a+')')
-  c.fillStyle=g;c.fillRect(0,0,128,128)
-})
+let softCache=null
+function softTex(){
+  if(!softCache){
+    softCache=texture(128,128,c=>{
+      const g=c.createRadialGradient(64,64,0,64,64,64)
+      for(const [u,a] of [[0,1],[0.28,0.66],[0.6,0.18],[1,0]])g.addColorStop(u,'rgba(255,255,255,'+a+')')
+      c.fillStyle=g;c.fillRect(0,0,128,128)
+    })
+  }
+  return softCache
+}
 export function glow(p,x,y,z,w,h,color,opacity,ground=false){
-  const m=plane(p,flat(color,{map:soft,transparent:true,opacity,depthWrite:false,blending:T.AdditiveBlending}),x,y,z,w,h)
+  const m=plane(p,flat(color,{map:softTex(),transparent:true,opacity,depthWrite:false,blending:T.AdditiveBlending}),x,y,z,w,h)
   if(ground)m.rotation.x=-Math.PI/2
   return m
 }
 export function shadow(p,x,z,w,d,opacity=0.8){
-  const m=plane(p,flat(0x2b0e23,{map:soft,transparent:true,opacity,depthWrite:false}),x,0.012,z,w,d)
+  const m=plane(p,flat(0x2b0e23,{map:softTex(),transparent:true,opacity,depthWrite:false}),x,0.012,z,w,d)
   m.rotation.x=-Math.PI/2
   return m
 }

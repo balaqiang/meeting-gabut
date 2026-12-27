@@ -6,6 +6,7 @@ dist
 *.png
 *.log
 tests
+colyseus-server
 .vercel
 *firebase-adminsdk*.json
 *serviceAccount*.json

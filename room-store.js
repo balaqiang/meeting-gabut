@@ -1,5 +1,5 @@
 import {applyState} from './room-actions.js'
-import {position} from './src/shared.js'
+import {position,playerPosition,isMovableDecor,isStool,easterEgg,EASTER_EGGS} from './src/shared.js'
 
 // A room mutation returns its complete batch of events. Nothing is delivered
 // until the change commits, including when another worker wins a race.
@@ -30,6 +30,21 @@ export function memoryStore(deliver){
         deliver(code,change.events)
       }
       return change.result
+    },
+    effect(code,id,m){
+      const item=rooms.get(code)
+      if(!item)return false
+      const entry=item.room.users.find(e=>e.user.id===id)
+      if(!entry)return false
+      const u=entry.user
+      const kind=easterEgg(u.name)
+      if(!kind||u.spectator||u.offline||u.carriedBy)return false
+      const now=Date.now()
+      if(now-(entry.fxAt||0)<EASTER_EGGS[kind].cooldown)return true
+      entry.fxAt=now
+      const pos=playerPosition({x:Number.isFinite(m.x)?m.x:u.x,z:Number.isFinite(m.z)?m.z:u.z,a:Number.isFinite(m.a)?m.a:u.a},-1)
+      deliver(code,[{packet:{type:'ability',id,kind,x:pos.x,z:pos.z,a:pos.a,ts:now}}])
+      return true
     },
     close(){clearInterval(timer)}
   }
@@ -77,7 +92,7 @@ export async function firebaseStore(deliver,disconnect){
     await Promise.all(tasks)
   }
   function livePayload(user,seen){
-    return {x:user.x,z:user.z,a:user.a,pose:user.pose,color:user.color,hair:user.hair,name:user.name,seen,w:workerId}
+    return {x:user.x,z:user.z,a:user.a,pose:user.pose,color:user.color,hair:user.hair,acc:user.acc,tone:user.tone,name:user.name,seen,w:workerId}
   }
   function mergeLive(room,channel){
     if(!room?.users?.length || !channel?.live?.size)return
@@ -98,16 +113,18 @@ export async function firebaseStore(deliver,disconnect){
     let resolve,reject,seen
     const ready=new Promise((yes,no)=>{resolve=yes;reject=no})
     const timeout=setTimeout(()=>reject(new Error('Firebase timeout')),15000)
-    const users=new Map(),live=new Map(),writers=new Map()
+    const users=new Map(),live=new Map(),writers=new Map(),cooldowns=new Map()
+    let propsCache=[]
     function syncUsers(payload){
       if(!payload)return
       const parsed=JSON.parse(payload)
+      propsCache=parsed.props||[]
       const active=new Set()
       for(const entry of parsed.users||[]){
         const u=entry.user
         active.add(u.id)
         const snap=live.get(u.id)
-        if(snap && !u.sitting && !u.spectator && snap.seen>(entry.liveSeen||0))applyState(u,snap)
+        if(snap && !u.sitting && !u.spectator && !u.offline && !u.carriedBy && snap.seen>(entry.liveSeen||0))applyState(u,snap)
         users.set(u.id,u)
       }
       for(const id of users.keys())if(!active.has(id))users.delete(id)
@@ -142,13 +159,19 @@ export async function firebaseStore(deliver,disconnect){
       if(val.w===workerId)return
       if(key.startsWith('p:')){
         const index=Number(key.slice(2))
-        if(Number.isInteger(index) && index>=0 && index<4){
+        if(Number.isInteger(index) && isMovableDecor(index,propsCache)){
           deliver(code,[{packet:{type:'prop',index,prop:{x:val.x,z:val.z,a:val.a}},except:val.by}])
         }
         return
       }
+      if(key.startsWith('fx:')){
+        if(Date.now()-val.seen<2500){
+          deliver(code,[{packet:{type:'ability',id:val.by,kind:val.kind,x:val.x,z:val.z,a:val.a,ts:val.seen}}])
+        }
+        return
+      }
       const user=users.get(key)
-      if(!user || user.spectator)return
+      if(!user || user.spectator || user.offline)return
       if(applyState(user,val))deliver(code,[{packet:{type:'state',user},except:key}])
     }
     function removeLive(snapshot){
@@ -175,7 +198,7 @@ export async function firebaseStore(deliver,disconnect){
         if(writer.next)flushLive(id)
       })
     }
-    return {ready,count:0,users,live,
+    return {ready,count:0,users,live,cooldowns,get props(){return propsCache},set props(v){propsCache=v},
       queueLive(id,payload){
         live.set(id,payload)
         let writer=writers.get(id)
@@ -226,16 +249,31 @@ export async function firebaseStore(deliver,disconnect){
     },
     moveProp(code,id,m){
       const channel=channels.get(code)
-      if(!channel || !Number.isInteger(m.index) || m.index<0 || m.index>=4)return false
+      if(!channel || !Number.isInteger(m.index) || !isMovableDecor(m.index,channel.props))return false
       const user=channel.users.get(id)
-      if(!user || user.spectator)return false
-      if(m.index===1){
-        for(const u of channel.users.values())if(u.sitting)return false
+      if(!user || user.spectator || user.offline)return false
+      if(isStool(m.index,channel.props)){
+        for(const u of channel.users.values())if(u.sitting&&(u.seat??1)===m.index)return false
       }
       const p=position(m)
       const now=Date.now()
       deliver(code,[{packet:{type:'prop',index:m.index,prop:p},except:id}])
       channel.queueLive('p:'+m.index,{...p,by:id,seen:now,w:workerId})
+      return true
+    },
+    effect(code,id,m){
+      const channel=channels.get(code)
+      if(!channel)return false
+      const user=channel.users.get(id)
+      if(!user || user.spectator || user.offline || user.carriedBy)return false
+      const kind=easterEgg(user.name)
+      if(!kind)return false
+      const now=Date.now()
+      if(now-(channel.cooldowns.get(id)||0)<EASTER_EGGS[kind].cooldown)return true
+      channel.cooldowns.set(id,now)
+      const pos=playerPosition({x:Number.isFinite(m.x)?m.x:user.x,z:Number.isFinite(m.z)?m.z:user.z,a:Number.isFinite(m.a)?m.a:user.a},-1)
+      deliver(code,[{packet:{type:'ability',id,kind,x:pos.x,z:pos.z,a:pos.a,ts:now}}])
+      channel.queueLive('fx:'+id,{by:id,kind,x:pos.x,z:pos.z,a:pos.a,seen:now,w:workerId})
       return true
     },
     pulse(code,id){
@@ -270,6 +308,7 @@ export async function firebaseStore(deliver,disconnect){
         return {until:Date.now()+ttl,serial,payload:JSON.stringify(change.room),log}
       },undefined,false)
       if(channel && committedRoom){
+        channel.props=committedRoom.props
         const active=new Set()
         for(const entry of committedRoom.users){
           active.add(entry.user.id)
@@ -277,9 +316,9 @@ export async function firebaseStore(deliver,disconnect){
         }
         for(const id of channel.users.keys())if(!active.has(id))channel.users.delete(id)
         for(const {packet} of committedEvents||[]){
-          if(packet.type==='left')channel.clearLive(packet.id)
+          if(packet.type==='left'){channel.clearLive(packet.id);channel.clearLive('fx:'+packet.id)}
           else if(packet.type==='state' && packet.user)channel.queueLive(packet.user.id,livePayload(packet.user,Date.now()))
-          else if(packet.type==='prop' && packet.index<4)channel.clearLive('p:'+packet.index)
+          else if(packet.type==='prop' && isMovableDecor(packet.index,committedRoom.props))channel.clearLive('p:'+packet.index)
         }
       }
       sweep().catch(error=>console.error('Firebase cleanup:',error.code||error.name))

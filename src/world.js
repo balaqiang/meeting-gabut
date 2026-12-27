@@ -2,8 +2,8 @@ import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {stage} from './stage.js'
 import {performer,angleDelta} from './actor.js'
-import {mesh,flat,box,group} from './shapes.js'
-import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes} from './shared.js'
+import {mesh,flat,box,group,ball,tube,glow} from './shapes.js'
+import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes,isTable,isStool,isLaptop,isMovableDecor,laptopIndices} from './shared.js'
 
 export function world({change,moveProp,dragState,select,close}){
   const canvas=document.querySelector('#stage')
@@ -27,11 +27,29 @@ export function world({change,moveProp,dragState,select,close}){
   }
   const fill=flat('#62ffb5',{depthTest:false,transparent:true,opacity:.14})
   box(guide,fill,0,0,0,1,.01,1).renderOrder=9
+  const baseModels=models.length
+  function syncProps(){
+    while(models.length>props.length&&models.length>baseModels){
+      const extra=models.pop()
+      extra.removeFromParent()
+    }
+    while(models.length<props.length){
+      const p=props[models.length]
+      const template=p?.kind==='laptop'?models[5]:models[1]
+      const clone=template.clone()
+      clone.position.set(p.x,p.onTable?1.124:0,p.z)
+      clone.rotation.y=p.a||0
+      scene.add(clone)
+      models.push(clone)
+    }
+  }
   function furnitureFrame(dt){
+    syncProps()
     const propMix=1-Math.exp(-dt*16)
     models.forEach((model,i)=>{
       const prop=props[i]
-      const ty=i===5&&prop.onTable?1.124:0
+      if(!prop)return
+      const ty=isLaptop(i,props)&&prop.onTable?1.124:0
       if((drag&&chosen===i)||!propInit){
         model.position.set(prop.x,ty,prop.z)
         model.rotation.y=prop.a
@@ -46,22 +64,27 @@ export function world({change,moveProp,dragState,select,close}){
     guide.visible=false
     for(const {user,actor,local} of actors.values()){
       const i=user.hold
-      if(i<4||user.spectator)continue
+      if(i<4||user.spectator||user.offline)continue
       const {x,z}=actor.root.position,a=actor.root.rotation.y
       const point=placement({x,z,a},props,i)
-      const model=models[i],reach=i!==5?1.2:.9
-      model.position.set(x+Math.sin(a)*reach,i!==5?.11:1.14,z+Math.cos(a)*reach)
+      const model=models[i],laptop=isLaptop(i,props),reach=laptop?.9:1.2
+      if(!model)continue
+      model.position.set(x+Math.sin(a)*reach,laptop?1.14:.11,z+Math.cos(a)*reach)
       model.rotation.y=a+Math.PI
-      if(props[5].table===i){
-        models[5].position.copy(model.position)
-        models[5].position.y+=1.124
-        models[5].rotation.y=model.rotation.y
+      if(isTable(i)){
+        for(const li of laptopIndices(props)){
+          if(props[li].table===i&&models[li]){
+            models[li].position.copy(model.position)
+            models[li].position.y+=1.124
+            models[li].rotation.y=model.rotation.y
+          }
+        }
       }
       if(!local)continue
       guide.visible=true
       guide.position.set(point.x,point.onTable?1.15:.025,point.z)
       guide.rotation.y=point.a
-      guide.scale.set(i!==5?2.08:.97,1,i!==5?1.18:.62)
+      guide.scale.set(laptop?.97:2.08,1,laptop?.62:1.18)
       border.color.set(point.valid?'#62ffb5':'#ff4b46')
       fill.color.copy(border.color)
       hint.dataset.valid=point.valid
@@ -77,6 +100,179 @@ export function world({change,moveProp,dragState,select,close}){
   cursor.rotation.x=-Math.PI/2
   let me,target,route=[],chosen=-1,view=0,drag,joyX=0,joyZ=0,props=structuredClone(furniture),propInit=false
   let last=performance.now(),fps=60,frames=0,elapsed=0,pixelRatio=Math.min(devicePixelRatio,1.5),viewW=innerWidth,viewH=innerHeight
+  const vel={vx:0,vz:0},effects=[]
+  const fxRingGeo=new T.RingGeometry(.75,1,28)
+  function spawnRing(x,y,z,color,maxR,dur=.45){
+    const m=mesh(scene,fxRingGeo,flat(color,{transparent:true,opacity:.88,side:T.DoubleSide,depthWrite:false}),x,y+.08,z)
+    m.rotation.x=-Math.PI/2
+    effects.push({type:'ring',obj:m,age:0,dur,maxR})
+  }
+  function pushMe(vx,vz,lift=.5,tilt=-.6){
+    if(!me||me.spectator||me.sitting||me.carriedBy)return
+    vel.vx=clamp(vel.vx+vx,-16,16)
+    vel.vz=clamp(vel.vz+vz,-16,16)
+    target=null;route=[]
+    actors.get(me.id)?.actor.kick(lift,tilt)
+  }
+  function segDist(ax,az,bx,bz,px,pz){
+    const dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz
+    const t=l2>1e-6?clamp(((px-ax)*dx+(pz-az)*dz)/l2,0,1):0
+    return Math.hypot(px-(ax+dx*t),pz-(az+dz*t))
+  }
+  function castAbility({id,kind,x,z,a}){
+    const y=floorY(x,z)+1.25
+    const sx=Math.sin(a),sz=Math.cos(a)
+    if(kind==='gun'){
+      const ox=x+sx*.35,oz=z+sz*.35
+      const g=group(scene,ox,y,oz)
+      ball(g,flat('#ffe680'),0,0,0,.11,.11,.28)
+      glow(g,0,0,0,.9,.9,'#ffae38',.8)
+      g.rotation.y=a
+      spawnRing(ox,y-.3,oz,'#ffdf78',.8,.22)
+      effects.push({type:'gun',id,obj:g,x:ox,z:oz,vx:sx*16,vz:sz*16,age:0,dur:.9})
+    }else if(kind==='fireball'){
+      const ox=x+sx*.45,oz=z+sz*.45
+      const g=group(scene,ox,y,oz)
+      ball(g,flat('#ff5a1f'),0,0,0,.28)
+      ball(g,flat('#ffe36e',{transparent:true,opacity:.72}),0,0,0,.38)
+      glow(g,0,0,0,1.9,1.9,'#ff7024',.85)
+      effects.push({type:'fireball',id,obj:g,x:ox,z:oz,vx:sx*9.5,vz:sz*9.5,age:0,dur:.9})
+    }else if(kind==='blackhole'){
+      const bx=clamp(x+sx*3.4,-6.5,11.5),bz=clamp(z+sz*3.4,-2.8,8.8)
+      const by=floorY(bx,bz)+1.2
+      const g=group(scene,bx,by,bz)
+      ball(g,flat('#0a0414'),0,0,0,.52)
+      const r1=mesh(g,fxRingGeo,flat('#b86bff',{transparent:true,opacity:.85,side:T.DoubleSide}),0,0,0)
+      r1.scale.setScalar(1.25);r1.rotation.x=Math.PI/2.4
+      const r2=mesh(g,fxRingGeo,flat('#ffca6e',{transparent:true,opacity:.65,side:T.DoubleSide}),0,0,0)
+      r2.scale.setScalar(1.65);r2.rotation.x=-Math.PI/2.8
+      glow(g,0,0,0,3.8,3.8,'#8f42ff',.65)
+      effects.push({type:'blackhole',id,obj:g,x:bx,z:bz,age:0,dur:2.6})
+    }else if(kind==='thunder'){
+      const tx=clamp(x+sx*3.4,-6.5,11.5),tz=clamp(z+sz*3.4,-2.8,8.8)
+      const ty=floorY(tx,tz)
+      const g=group(scene,tx,ty,tz)
+      tube(g,flat('#b5f7ff'),0,4.5,0,.18,.08,9,6)
+      tube(g,flat('#ffe880',{transparent:true,opacity:.8}),.18,3.2,.1,.1,.04,6.4,6).rotation.z=.12
+      glow(g,0,1.2,0,4.2,4.2,'#70e8ff',.9)
+      spawnRing(tx,ty,tz,'#7df0ff',2.9,.55)
+      effects.push({type:'thunder',id,obj:g,x:tx,z:tz,age:0,dur:.42})
+      for(const {user,actor,local} of actors.values()){
+        if(user.id===id||user.spectator||user.offline)continue
+        const d=Math.hypot(user.x-tx,user.z-tz)
+        if(d<2.75){
+          actor.kick(.9,.45)
+          if(local){
+            const nx=d>.05?(user.x-tx)/d:sx,nz=d>.05?(user.z-tz)/d:sz
+            const str=9.5*(1-d/3)
+            pushMe(nx*str,nz*str,.95,.45)
+          }
+        }
+      }
+    }else if(kind==='tornado'){
+      const g=group(scene,x+sx*.9,floorY(x,z),z+sz*.9)
+      for(let k=0;k<4;k++){
+        const r=mesh(g,fxRingGeo,flat('#c4f7ff',{transparent:true,opacity:.68-k*.08,side:T.DoubleSide,depthWrite:false}),0,.35+k*.58,0)
+        r.scale.setScalar(.55+k*.35)
+        r.rotation.x=Math.PI/2
+      }
+      effects.push({type:'tornado',id,obj:g,x:x+sx*.9,z:z+sz*.9,vx:sx*7.2,vz:sz*7.2,age:0,dur:1.45,hit:new Set()})
+    }
+  }
+  function explodeFireball(fx){
+    const fy=floorY(fx.x,fx.z)
+    spawnRing(fx.x,fy,fx.z,'#ff6a22',3.3,.5)
+    spawnRing(fx.x,fy+.15,fx.z,'#ffe26a',2.2,.38)
+    for(const {user,actor,local} of actors.values()){
+      if(user.id===fx.id||user.spectator||user.offline)continue
+      const d=Math.hypot(user.x-fx.x,user.z-fx.z)
+      if(d<3.3){
+        actor.kick(.78,-.72)
+        if(local){
+          const nx=d>.05?(user.x-fx.x)/d:Math.sin(me.a),nz=d>.05?(user.z-fx.z)/d:Math.cos(me.a)
+          const str=12.5*(1-d/3.6)
+          pushMe(nx*str,nz*str,.8,-.72)
+        }
+      }
+    }
+  }
+  function updateEffects(dt){
+    for(let i=effects.length-1;i>=0;i--){
+      const fx=effects[i]
+      fx.age+=dt
+      let done=fx.age>=fx.dur
+      if(fx.type==='ring'){
+        const u=fx.age/fx.dur
+        fx.obj.scale.setScalar(.3+fx.maxR*u)
+        fx.obj.material.opacity=(1-u)*.85
+      }else if(fx.type==='gun'){
+        const px=fx.x,pz=fx.z
+        fx.x+=fx.vx*dt;fx.z+=fx.vz*dt
+        fx.obj.position.set(fx.x,floorY(fx.x,fx.z)+1.25,fx.z)
+        for(const {user,actor,local} of actors.values()){
+          if(user.id===fx.id||user.spectator||user.offline)continue
+          if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<.88){
+            actor.kick(.58,-.68)
+            spawnRing(user.x,floorY(user.x,user.z)+.9,user.z,'#ffe278',1.2,.28)
+            if(local){
+              const l=Math.hypot(fx.vx,fx.vz)||1
+              pushMe(fx.vx/l*12,fx.vz/l*12,.6,-.68)
+            }
+            done=true;break
+          }
+        }
+      }else if(fx.type==='fireball'){
+        const px=fx.x,pz=fx.z
+        fx.x+=fx.vx*dt;fx.z+=fx.vz*dt
+        fx.obj.position.set(fx.x,floorY(fx.x,fx.z)+1.25,fx.z)
+        fx.obj.rotation.y+=dt*8
+        for(const {user} of actors.values()){
+          if(user.id===fx.id||user.spectator||user.offline)continue
+          if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<1.0){done=true;break}
+        }
+        if(done)explodeFireball(fx)
+      }else if(fx.type==='blackhole'){
+        const u=fx.age/fx.dur
+        const pulse=u<.15?u/.15:u>.88?(1-u)/.12:1
+        fx.obj.scale.setScalar(Math.max(.05,pulse))
+        fx.obj.rotation.y+=dt*5.5
+        for(const {user,local} of actors.values()){
+          if(user.id===fx.id||user.spectator||user.offline||user.sitting||user.carriedBy)continue
+          const dx=fx.x-user.x,dz=fx.z-user.z,d=Math.hypot(dx,dz)
+          if(d>.45&&d<5.4&&local){
+            const pull=10.5*(1-d/6)*dt
+            vel.vx+=dx/d*pull;vel.vz+=dz/d*pull
+          }
+        }
+        if(done)spawnRing(fx.x,floorY(fx.x,fx.z),fx.z,'#b86bff',2.6,.4)
+      }else if(fx.type==='thunder'){
+        fx.obj.scale.x=fx.obj.scale.z=Math.max(.05,1-fx.age/fx.dur)
+      }else if(fx.type==='tornado'){
+        fx.x+=fx.vx*dt;fx.z+=fx.vz*dt
+        fx.obj.position.set(fx.x,floorY(fx.x,fx.z),fx.z)
+        fx.obj.rotation.y+=dt*14
+        for(const {user,actor,local} of actors.values()){
+          if(user.id===fx.id||user.spectator||user.offline)continue
+          const d=Math.hypot(user.x-fx.x,user.z-fx.z)
+          if(d<2.1){
+            if(!fx.hit.has(user.id)){
+              fx.hit.add(user.id)
+              actor.kick(.85,.5)
+            }
+            if(local){
+              const l=Math.hypot(fx.vx,fx.vz)||1
+              pushMe((fx.vx/l*7+(user.x-fx.x)*2.5)*dt*4,(fx.vz/l*7+(user.z-fx.z)*2.5)*dt*4,.8,.5)
+              me.a+=dt*9
+            }
+          }
+        }
+      }
+      if(done){
+        fx.obj.removeFromParent()
+        effects.splice(i,1)
+      }
+    }
+  }
   const isSpectatorView=v=>v===3||v===4
   function planRoute(dest){
     if(!me)return
@@ -107,7 +303,8 @@ export function world({change,moveProp,dragState,select,close}){
   }
   function reset(user,others,items){
     for(const id of actors.keys())remove(id)
-    target=drag=null;route=[];chosen=-1;props=items;propInit=false
+    target=drag=null;route=[];chosen=-1;props=items;propInit=false;vel.vx=vel.vz=0
+    syncProps()
     add(user,true)
     others.forEach(u=>add(u))
   }
@@ -162,22 +359,24 @@ export function world({change,moveProp,dragState,select,close}){
       return
     }
     if((first||tpp)&&me){
-      const baseY=floorY(me.x,me.z)
+      const riderPos=me.carriedBy&&actors.get(me.carriedBy)?.actor.root.position
+      const mx=riderPos?riderPos.x:me.x,mz=riderPos?riderPos.z:me.z
+      const baseY=riderPos?riderPos.y+1.55:floorY(me.x,me.z)
       if(first){
         tppActualDist=tppDist
         const y=baseY+(me.sitting?2.05:1.93)
-        camera.position.set(me.x,y,me.z)
+        camera.position.set(mx,y,mz)
         camera.rotation.order='YXZ'
         camera.rotation.set(me.sitting?-.35:fppPitch,me.a+Math.PI,0)
         camera.fov=portrait?90:74
       }else{
         const tp=clamp(tppPitch,-.72,.18)
         const ty=baseY+(me.sitting?1.95:1.82)
-        const {cx,cy,cz,d}=tppCameraPos(me.x,ty,me.z,me.a,tp,tppDist,isDownstairs(me.z))
+        const {cx,cy,cz,d}=tppCameraPos(mx,ty,mz,me.a,tp,tppDist,isDownstairs(mz))
         tppActualDist=d
         camera.rotation.order='XYZ'
         camera.position.set(cx,cy,cz)
-        camera.lookAt(me.x+Math.sin(me.a)*.75,ty,me.z+Math.cos(me.a)*.75)
+        camera.lookAt(mx+Math.sin(me.a)*.75,ty,mz+Math.cos(me.a)*.75)
         camera.fov=portrait?72:60
       }
     }else{
@@ -198,7 +397,18 @@ export function world({change,moveProp,dragState,select,close}){
     camera.updateMatrixWorld()
   }
   function walk(dt){
-    if(!me||me.sitting||me.spectator||isSpectatorView(view))return
+    if(!me||me.sitting||me.spectator||me.carriedBy||isSpectatorView(view)){
+      vel.vx=vel.vz=0
+      return
+    }
+    let moved=false
+    if(Math.hypot(vel.vx,vel.vz)>.08){
+      const prev={x:me.x,z:me.z}
+      Object.assign(me,stepMove(prev,{x:me.x+vel.vx*dt,z:me.z+vel.vz*dt,a:me.a},me.hold))
+      const damp=Math.exp(-dt*4.5)
+      vel.vx*=damp;vel.vz*=damp
+      moved=true
+    }else vel.vx=vel.vz=0
     const held=(a,b)=>+(keys.has(a)||keys.has(b))
     const turn=held('r')-held('q')
     let x=held('d','arrowright')-held('a','arrowleft')+joyX
@@ -215,18 +425,25 @@ export function world({change,moveProp,dragState,select,close}){
     const prev={x:me.x,z:me.z}
     let nx=me.x,nz=me.z,na=me.a
     if((view===1||view===5)&&!target){
-      if(!turn&&l<.05)return
-      na-=turn*dt*2.45
-      const c=Math.cos(na),s=Math.sin(na)
-      nx+=(-x*c-z*s)*step/Math.max(1,l)
-      nz+=(x*s-z*c)*step/Math.max(1,l)
+      if(turn||l>=.05){
+        na-=turn*dt*2.45
+        const c=Math.cos(na),s=Math.sin(na)
+        nx+=(-x*c-z*s)*step/Math.max(1,l)
+        nz+=(x*s-z*c)*step/Math.max(1,l)
+        Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
+        moved=true
+      }
     }else if(l>.001){
       nx+=x/l*step;nz+=z/l*step
       na+=angleDelta(na,Math.atan2(x,z))*(1-Math.exp(-dt*21))
-    }else if(turn)na-=turn*dt*3.3
-    else return
-    Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
-    change()
+      Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
+      moved=true
+    }else if(turn){
+      na-=turn*dt*3.3
+      Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
+      moved=true
+    }
+    if(moved)change()
   }
   const vec=new T.Vector3()
   function draw(now){
@@ -243,38 +460,50 @@ export function world({change,moveProp,dragState,select,close}){
       }
     }
     const t=now*.001
-    walk(dt);placeCamera()
-    marker.visible=chosen>=0
+    walk(dt);updateEffects(dt);placeCamera()
+    marker.visible=chosen>=0&&!!props[chosen]
     if(marker.visible){
       const {x,z}=props[chosen]
       marker.position.set(x,.023,z)
-      marker.scale.setScalar([.67,.64,1.16,.6][chosen])
+      marker.scale.setScalar(isStool(chosen,props)?.64:[.67,.64,1.16,.6][chosen]??.64)
     }
     const finalTarget=route.at(-1)||target
     cursor.visible=!!finalTarget
     if(finalTarget)cursor.position.set(finalTarget.x,floorY(finalTarget.x,finalTarget.z)+.03,finalTarget.z)
     dust.position.y=.16*Math.sin(t*.56)
     dust.position.x=.29*Math.sin(t*.37)
-    for(const entry of actors.values()){
+    const entries=Array.from(actors.values())
+    // Update carriers before carried players so rider coordinates stay synced.
+    entries.sort((a,b)=>(a.user.carriedBy?1:0)-(b.user.carriedBy?1:0))
+    for(const entry of entries){
       const {user,actor,tag,local}=entry
-      actor.update(t,dt)
-      const name=local?'Kamu':user.name
-      if(entry.name!==name||entry.color!==user.color){
-        entry.name=name;entry.color=user.color
+      let overridePos=null
+      if(user.carriedBy){
+        const host=actors.get(user.carriedBy)
+        if(host){
+          const hp=host.actor.root.position,ha=host.actor.root.rotation.y
+          overridePos={x:hp.x-Math.sin(ha)*.14,y:hp.y+1.82,z:hp.z-Math.cos(ha)*.14,a:ha}
+        }
+      }
+      actor.update(t,dt,overridePos)
+      const label=(local?'Kamu':user.name)+(user.offline?' (terputus)':'')
+      if(entry.name!==label||entry.color!==user.color||entry.offline!==!!user.offline){
+        entry.name=label;entry.color=user.color;entry.offline=!!user.offline
+        tag.classList.toggle('offline',!!user.offline)
         tag.replaceChildren()
         const dot=document.createElement('span')
-        dot.className='dot';dot.style.background=costumes[user.color]
-        tag.append(dot,name)
+        dot.className='dot';dot.style.background=user.offline?'#90909e':costumes[user.color%costumes.length]
+        tag.append(dot,label)
       }
       const hideSelf=local&&(view===1||(view===5&&tppActualDist<1.1))
-      actor.root.visible=!user.spectator&&!hideSelf&&(wing.visible||user.x<=7.5)
+      actor.root.visible=!user.spectator&&!hideSelf&&(wing.visible||actor.root.position.x<=7.5)
       if(entry.last.name!==user.name){entry.last.name=user.name;tag.dataset.name=user.name}
-      for(const k of ['x','z','a','pose','hold','sitting']){
+      for(const k of ['x','z','a','pose','hold','sitting','offline']){
         if(entry.last[k]!==user[k]){entry.last[k]=user[k];tag.dataset[k]=user[k]}
       }
 
       vec.copy(actor.root.position)
-      vec.y=actor.root.position.y+(user.sitting?2.89:2.66)+(user.hair===1?.22:0)
+      vec.y=actor.root.position.y+(user.sitting?2.89:user.carriedBy?2.4:2.66)+(user.hair===1?.22:0)
       if(view===2)vec.z-=.55
       vec.project(camera)
       const hidden=!actor.root.visible||vec.z>1||vec.z< -1
@@ -316,15 +545,16 @@ export function world({change,moveProp,dragState,select,close}){
     if(!p)return
     canvas.setPointerCapture(e.pointerId)
     if(chosen!==-1){
-      const hits=ray.intersectObjects(models.slice(0,4),true).filter(h=>!h.object.material.transparent)
-      const i=hits.length?models.slice(0,4).findIndex(m=>m.getObjectById(hits[0].object.id)!==undefined):-1
+      const movable=models.map((m,idx)=>isMovableDecor(idx,props)?m:null).filter(Boolean)
+      const hits=ray.intersectObjects(movable,true).filter(h=>!h.object.material.transparent)
+      const i=hits.length?models.findIndex((m,idx)=>isMovableDecor(idx,props)&&m.getObjectById(hits[0].object.id)!==undefined):-1
       if(i>=0&&i!==chosen)select(i)
       const prop=props[chosen]
       drag={id:e.pointerId,x:i>=0?prop.x-p.x:0,z:i>=0?prop.z-p.z:0}
       canvas.style.cursor='grabbing'
       dragState?.(chosen,true)
       relocate(e)
-    }else if(!me.sitting){
+    }else if(!me.sitting&&!me.carriedBy){
       planRoute(p)
     }
   }
@@ -379,7 +609,7 @@ export function world({change,moveProp,dragState,select,close}){
     button.onlostpointercapture=()=>keys.delete(button.dataset.dir)
   }
   window.addEventListener('blur',()=>{keys.clear();joyX=joyZ=0;target=null})
-  return {keys,add,remove,reset,actors,
+  return {keys,add,remove,reset,actors,syncProps,castAbility,
     stop(){keys.clear();target=null;route=[]},
     choose(i){chosen=i;drag=null;target=null;route=[];canvas.style.cursor=i<0?'crosshair':'grab'},
     go(x,z){planRoute({x,z})},

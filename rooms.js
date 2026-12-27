@@ -29,9 +29,28 @@ export function attachRooms(server){
   function disconnect(code){
     for(const ws of sockets.clients)if(ws.active===code)ws.close(1012)
   }
-  const pending=new Set()
+  const pending=new Set(),ghostTimers=new Set()
   const config={type:'config',message:'Konfigurasi Firebase belum lengkap. Periksa variabel lingkungan server lalu jalankan ulang.'}
   let store
+  function scheduleGhostSweep(db,code){
+    const raw=process.env.OFFLINE_GRACE_MS
+    const grace=raw===undefined?10000:Math.max(0,Number.parseInt(raw,10)||0)
+    if(grace<=0)return
+    const timer=setTimeout(()=>{
+      ghostTimers.delete(timer)
+      const work=(async()=>{
+        try{
+          await db.watch?.(code)
+          await db.update(code,r=>changeRoom(r,code,'','expire'))
+        }catch{}
+        finally{db.unwatch?.(code)}
+      })()
+      pending.add(work)
+      work.finally(()=>pending.delete(work))
+    },grace+120)
+    timer.unref()
+    ghostTimers.add(timer)
+  }
   sockets.on('connection',ws=>{
     ws.alive=true
     ws.on('pong',()=>ws.alive=true)
@@ -68,7 +87,10 @@ export function attachRooms(server){
       }
     }
     async function leave(db,code){
-      try{await db.update(code,r=>changeRoom(r,code,id,'leave'))}
+      try{
+        const outcome=await db.update(code,r=>changeRoom(r,code,id,'leave'))
+        if(outcome==='offline')scheduleGhostSweep(db,code)
+      }
       finally{db.unwatch?.(code)}
     }
     // Keep interactions in keypress order even across network round trips.
@@ -87,6 +109,7 @@ export function attachRooms(server){
           else if(room){
             if(m?.type==='state' && db.move?.(room,id,m))continue
             if(m?.type==='prop' && m.live && db.moveProp?.(room,id,m))continue
+            if(m?.type==='ability' && db.effect?.(room,id,m))continue
             if(m===null && db.pulse?.(room,id))continue
             const outcome=await db.update(room,r=>changeRoom(r,room,id,m?'message':'pulse',m))
             if(outcome==='missing')ws.close(1012)
@@ -133,6 +156,8 @@ export function attachRooms(server){
   timer.unref()
   sockets.on('close',async()=>{
     clearInterval(timer)
+    for(const t of ghostTimers)clearTimeout(t)
+    ghostTimers.clear()
     await Promise.allSettled([...pending])
     const db=await store
     await db?.close()

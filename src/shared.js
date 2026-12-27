@@ -1,7 +1,25 @@
 export const LIMIT = 10
+export const MAX_STOOLS = 10
+export const MAX_LAPTOPS = 10
 export const LOWER_Y = -1.83
 export const costumes = ['#ee743b','#4da8ac','#ad88db','#f5b93d','#dc5974','#6791dc','#84a653','#e8d7bb','#38b27c','#e083b8']
+export const hairs = ['Ikal','Cepol','Bob','Spiky','Kuncir']
+export const accessories = ['Polos','Kacamata','Shades','Mahkota','Headphone']
+export const tones = ['#ffb781','#e89b6b','#c67c52','#8f5438','#f8cba8']
 export const gestures = ['Netral','Melambai','Menunjuk','Terkejut','Membungkuk','Sedih','Merentang','Tepuk tangan','Menari','Sorak','Hormat','Mikir','Hati','Senam','Lari tempat','Joget','Meditasi']
+export const EASTER_EGGS = {
+  gun: {label:'Tembak', cooldown:950, notice:'Easter egg Gun aktif! Tekan X untuk menembak.'},
+  fireball: {label:'Fireball', cooldown:1800, notice:'Easter egg Fireball aktif! Tekan X untuk melempar bola api.'},
+  blackhole: {label:'Blackhole', cooldown:3800, notice:'Easter egg Blackhole aktif! Tekan X untuk membuka lubang hitam.'},
+  thunder: {label:'Petir', cooldown:2000, notice:'Easter egg Thunder aktif! Tekan X untuk menyambar petir.'},
+  tornado: {label:'Tornado', cooldown:2100, notice:'Easter egg Tornado aktif! Tekan X untuk melepas angin puyuh.'}
+}
+export function easterEgg(name){
+  const key=String(name||'').trim().toLowerCase().replace(/\s+/g,'')
+  if(key==='petir')return 'thunder'
+  if(key==='angin')return 'tornado'
+  return EASTER_EGGS[key]?key:''
+}
 export const furniture = [
   {name:'Tanaman', x:-5.45,z:-1.85,a:0},
   {name:'Bangku', x:-3.95,z:-.35,a:0},
@@ -15,6 +33,11 @@ export const furniture = [
 ]
 export const tables=[4,6,7,8]
 export const isTable=i=>tables.includes(i)
+export const isStool=(i,props)=>i===1||props?.[i]?.kind==='stool'
+export const isLaptop=(i,props)=>i===5||props?.[i]?.kind==='laptop'
+export const isMovableDecor=(i,props)=>i>=0&&i<4||isStool(i,props)
+export const stoolIndices=props=>props.map((_,i)=>i).filter(i=>isStool(i,props))
+export const laptopIndices=props=>props.map((_,i)=>i).filter(i=>isLaptop(i,props))
 export const clamp = (v,min,max)=>Math.min(max, Math.max(min,v))
 export const position = ({x,z,a})=>({x:clamp(x,-6,12.3),z:clamp(z,-3.2,3.2),a:a%(Math.PI*2)})
 export const inStairLane = x => Math.abs(x)>=4.6 && Math.abs(x)<=6
@@ -59,12 +82,14 @@ export const guestName = name => String(name||'').replace(/[^\p{L}\p{M}\p{N} ._-
 export const distance = (a,b)=>Math.hypot(a.x-b.x,a.z-b.z)
 export const nearestTable=(point,props)=>tables.reduce((best,i)=>
   distance(point,props[i])<distance(point,props[best])?i:best)
-export function seatPose(props){
-  const {x,z}=props[1],table=props[nearestTable(props[1],props)]
+export function seatPose(props,seatIndex=1){
+  const stool=props[seatIndex]||props[1]
+  const {x,z}=stool,table=props[nearestTable(stool,props)]
   return {x,z,a:Math.atan2(table.x-x,table.z-z)}
 }
 
 const radii=[.43,.45,.83,.32,null,.35]
+const propRadius=(prop,i)=>isLaptop(i,null)||prop?.kind==='laptop'?.35:isStool(i,null)||prop?.kind==='stool'?.45:radii[i]??.45
 const inBounds=({x,z})=>x>=-6 && x<=12.3 && Math.abs(z)<=3.2
 // A tabletop measures 2 by 1.08. Compare both rectangles on all four
 // face normals, with the same rotation about Y as the rendered desks.
@@ -80,11 +105,12 @@ function clearsDesk(desk,point,radius){
   return Math.hypot(dx,dz)>=radius
 }
 function clearCircle(point,radius,prop,i){
-  return isTable(i)?clearsDesk(prop,point,radius):distance(point,prop)>=radius+radii[i]
+  return isTable(i)?clearsDesk(prop,point,radius):distance(point,prop)>=radius+propRadius(prop,i)
 }
-export function standPose(props){
-  const {x,z,a}=seatPose(props)
-  const table=props[nearestTable(props[1],props)]
+export function standPose(props,seatIndex=1){
+  const {x,z,a}=seatPose(props,seatIndex)
+  const stool=props[seatIndex]||props[1]
+  const table=props[nearestTable(stool,props)]
   // Step back or sideways without walking into scenery at the stage edge.
   let fallback
   for(const turn of [0,1,-1,2,-2,3,-3,4]){
@@ -95,21 +121,39 @@ export function standPose(props){
     fallback??=point
     if(props.every((p,i)=>clearCircle(point,.36,p,i)))return point
   }
-  return fallback
+  return fallback||{x:clamp(x,-6,12.3),z:clamp(z,-3.2,3.2),a}
+}
+
+export function findSpawnPoint(user,props,kind){
+  const radius=kind==='laptop'?.35:.45
+  const base=position({x:user.x,z:user.z,a:user.a})
+  for(let ring=1;ring<=8;ring++){
+    const dist=.9+ring*.55
+    for(let k=0;k<8;k++){
+      const angle=base.a+k*Math.PI/4
+      const pt={x:base.x+dist*Math.sin(angle),z:base.z+dist*Math.cos(angle),a:Math.atan2(-Math.sin(angle),-Math.cos(angle))}
+      if(!inBounds(pt))continue
+      if(props.every((p,i)=>(isLaptop(i,props)&&p.onTable)||clearCircle(pt,radius,p,i))){
+        return position(pt)
+      }
+    }
+  }
+  return position({x:base.x+.9*Math.sin(base.a),z:base.z+.9*Math.cos(base.a),a:0})
 }
 
 // The preview and server use the same drop location and clearance rules.
 export function placement(user,props,index){
-  const laptop=index===5,reach=laptop?.9:1.2
+  const laptop=isLaptop(index,props),reach=laptop?.9:1.2
   const point={x:user.x+reach*Math.sin(user.a),z:user.z+reach*Math.cos(user.a),a:Math.atan2(-Math.sin(user.a),-Math.cos(user.a))}
   if(laptop){
     const table=nearestTable(point,props)
-    if(distance(point,props[table])<=.85)return {...position(props[table]),valid:true,onTable:true,table}
+    const occupied=props.some((p,i)=>i!==index&&isLaptop(i,props)&&p.onTable&&p.table===table)
+    if(!occupied&&distance(point,props[table])<=.85)return {...position(props[table]),valid:true,onTable:true,table}
   }
   const valid=inBounds(point) && props.every((other,i)=>{
-    if(i===index || (i===5 && other.onTable))return true
-    if(laptop)return clearCircle(point,radii[5],other,i)
-    return isTable(i)?desksClear(point,other):clearsDesk(point,other,radii[i])
+    if(i===index || (isLaptop(i,props) && other.onTable))return true
+    if(laptop)return clearCircle(point,.35,other,i)
+    return isTable(i)?desksClear(point,other):clearsDesk(point,other,propRadius(other,i))
   })
   return {...point,valid,onTable:false,table:-1}
 }

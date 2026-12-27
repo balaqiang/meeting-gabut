@@ -9,7 +9,7 @@ let server,url
 before(async()=>{
   server=spawn(process.execPath,['server.js'],{
     cwd:new URL('../',import.meta.url),
-    env:{...process.env,HOST:'127.0.0.1',PORT:'0'},
+    env:{...process.env,HOST:'127.0.0.1',PORT:'0',OFFLINE_GRACE_MS:'0'},
     stdio:['ignore','pipe','inherit'],windowsHide:true
   })
   const [line]=await once(server.stdout,'data',{signal:AbortSignal.timeout(5000)})
@@ -450,4 +450,76 @@ test('Ten concurrent players move smoothly and live prop drag commits cleanly',{
   assert.equal(joined.props[0].x,2.25)
   assert.equal(joined.props[0].z,0.75)
   assert.ok(performance.now()-start<3000)
+})
+
+test('Guests can spawn up to 10 stools and 10 laptops, carry each other, and cast Easter-egg abilities',{timeout:8000},async t=>{
+  const {a,b,both,walk}=await pair(t)
+  // Spawn 9 extra stools (total 10), then 11th must be rejected
+  for(let i=2;i<=10;i++){
+    a.send({type:'spawn',kind:'stool'})
+    const ev=await both('spawned')
+    assert.equal(ev.prop.kind,'stool')
+  }
+  await rejected(a,{type:'spawn',kind:'stool'})
+  // Spawn 9 extra laptops (total 10), then 11th must be rejected
+  for(let i=2;i<=10;i++){
+    a.send({type:'spawn',kind:'laptop'})
+    const ev=await both('spawned')
+    assert.equal(ev.prop.kind,'laptop')
+  }
+  await rejected(a,{type:'spawn',kind:'laptop'})
+
+  // Carry another player and release
+  await walk(-1.4,0.65,0)
+  a.send({type:'carry'})
+  const carrier=await both('state'),rider=await both('state')
+  assert.equal(carrier.user.carry,rider.user.id)
+  assert.equal(rider.user.carriedBy,carrier.user.id)
+  b.send({type:'carry'})
+  const releasedHost=await both('state'),releasedRider=await both('state')
+  assert.equal(releasedHost.user.carry,'')
+  assert.equal(releasedRider.user.carriedBy,'')
+
+  // Easter-egg abilities: normal name cannot fire, 'Gun' can fire
+  a.send({type:'ability',kind:'gun',x:0,z:0,a:0})
+  a.send({type:'state',x:0,z:0,a:0,name:'Gun'})
+  await b.read('state')
+  a.send({type:'ability',kind:'gun',x:0,z:0,a:0})
+  const shot=await both('ability')
+  assert.equal(shot.kind,'gun')
+})
+
+test('Disconnected guest stays pale/offline during grace period and vanishes if not reconnected',{timeout:8000},async t=>{
+  const srv=spawn(process.execPath,['server.js'],{
+    cwd:new URL('../',import.meta.url),
+    env:{...process.env,HOST:'127.0.0.1',PORT:'0',OFFLINE_GRACE_MS:'350'},
+    stdio:['ignore','pipe','inherit'],windowsHide:true
+  })
+  t.after(()=>{if(srv.exitCode===null&&!srv.killed)srv.kill()})
+  const [line]=await once(srv.stdout,'data',{signal:AbortSignal.timeout(5000)})
+  const port=String(line).match(/localhost:(\d+)/)?.[1]
+  const wsUrl='ws://127.0.0.1:'+port+'/room'
+  async function mk(){
+    const ws=new WebSocket(wsUrl)
+    const inbox=on(ws,'message',{signal:t.signal})
+    t.after(()=>ws.terminate())
+    await once(ws,'open')
+    return {
+      ws,
+      send(m){ws.send(JSON.stringify(m))},
+      async read(type){const {value:[d]}=await inbox.next();const p=JSON.parse(d);assert.equal(p.type,type);return p}
+    }
+  }
+  const a=await mk(),b=await mk()
+  a.send({type:'join'})
+  const first=await a.read('welcome')
+  b.send({type:'join',code:first.code})
+  const second=await b.read('welcome')
+  await a.read('entered')
+  b.ws.close()
+  const ghost=await a.read('state')
+  assert.equal(ghost.user.id,second.user.id)
+  assert.equal(ghost.user.offline,true)
+  const left=await a.read('left')
+  assert.equal(left.id,second.user.id)
 })

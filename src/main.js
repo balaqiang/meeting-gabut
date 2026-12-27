@@ -1,7 +1,7 @@
 import './style.css'
 import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight} from 'lucide'
 import {world} from './world.js'
-import {costumes,gestures,furniture,guestName,LIMIT,placement,tables,isDownstairs} from './shared.js'
+import {costumes,hairs,accessories,tones,gestures,furniture,guestName,LIMIT,MAX_STOOLS,MAX_LAPTOPS,placement,tables,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs,easterEgg,EASTER_EGGS} from './shared.js'
 
 const $=s=>document.querySelector(s)
 const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight}
@@ -47,9 +47,9 @@ const sim=world({
   }
 })
 function moveProp(i,p,live=false){
-  if(i>=4)return
-  if(i===1){
-    for(const e of sim.actors.values())if(e.user.sitting)return notify('Bangku sedang ditempati.')
+  if(!isMovableDecor(i,sim.props))return
+  if(isStool(i,sim.props)){
+    for(const e of sim.actors.values())if(e.user.sitting&&(e.user.seat??1)===i)return notify('Bangku sedang ditempati.')
   }
   const clean={x:round3(p.x),z:round3(p.z),a:round3(p.a)}
   Object.assign(sim.props[i],clean)
@@ -59,7 +59,7 @@ function moveProp(i,p,live=false){
 function flush(){
   if(!connected||!me)return
   if(dirty){
-    send({type:'state',x:round3(me.x),z:round3(me.z),a:round3(me.a),pose:me.pose,color:me.color,hair:me.hair,name:me.name})
+    send({type:'state',x:round3(me.x),z:round3(me.z),a:round3(me.a),pose:me.pose,color:me.color,hair:me.hair,acc:me.acc,tone:me.tone,name:me.name})
     dirty=false;lastMoveSent=Date.now()
   }
   for(const [index,p] of changedProps){
@@ -93,8 +93,8 @@ function connect(code=''){
         $('#pose').classList.remove('selected')
         dirty=false;changedProps.clear()
         if(resume){
-          const {x,z,a,color,name,hair,pose}=previous
-          Object.assign(me,{x,z,a,color,name,hair,pose})
+          const {x,z,a,color,name,hair,acc,tone,pose}=previous
+          Object.assign(me,{x,z,a,color,name,hair,acc,tone,pose})
           dirty=true;flush()
         }else if(profile){Object.assign(me,profile);dirty=true}
         history.replaceState(null,'','?r='+room)
@@ -122,13 +122,14 @@ function connect(code=''){
         if(!entry)break
         const before=entry.user
         if(m.user.sitting){
-          changedProps.delete(1)
-          Object.assign(sim.props[1],{x:m.user.x,z:m.user.z})
+          const sIdx=m.user.seat??1
+          changedProps.delete(sIdx)
+          if(sim.props[sIdx])Object.assign(sim.props[sIdx],{x:m.user.x,z:m.user.z})
         }
-        const updateList=before.spectator!==m.user.spectator||before.name!==m.user.name||before.color!==m.user.color
+        const updateList=before.spectator!==m.user.spectator||before.name!==m.user.name||before.color!==m.user.color||before.offline!==m.user.offline
         if(entry.local){
-          if(m.user.sitting||before.sitting!==m.user.sitting){
-            Object.assign(me,{x:m.user.x,z:m.user.z,a:m.user.a,sitting:m.user.sitting})
+          if(m.user.sitting||before.sitting!==m.user.sitting||before.carriedBy!==m.user.carriedBy){
+            Object.assign(me,{x:m.user.x,z:m.user.z,a:m.user.a,sitting:m.user.sitting,seat:m.user.seat})
             sim.stop()
           }
           if(before.spectator!==m.user.spectator){
@@ -136,6 +137,8 @@ function connect(code=''){
             $('#pose').classList.toggle('selected',!!me.pose)
           }
           me.hold=m.user.hold
+          me.carry=m.user.carry||''
+          me.carriedBy=m.user.carriedBy||''
           if(me.hold!==-1||me.sitting)hide()
         }else Object.assign(entry.user,m.user)
         if(updateList)members()
@@ -147,9 +150,18 @@ function connect(code=''){
         if(active==='rooms')controls.rooms()
         notify('Batas pemain ruang diubah menjadi '+roomLimit)
         break
+      case 'spawned':
+        sim.props[m.index]=m.prop
+        sim.syncProps()
+        if(active==='prop')controls.prop()
+        notify(m.prop.name+' ditambahkan!')
+        break
+      case 'ability':
+        sim.castAbility(m)
+        break
       case 'prop':
         if(draggingProp===m.index||changedProps.has(m.index)||Date.now()<(propGuard.get(m.index)||0))break
-        Object.assign(sim.props[m.index],m.prop)
+        if(sim.props[m.index])Object.assign(sim.props[m.index],m.prop)
         break
       case 'notice': notify(m.message);break
       case 'error':
@@ -177,7 +189,7 @@ function members(){
   if(active!=='users')return
   const minLimit=Math.max(2,sim.actors.size)
   show('users','Pemain · '+sim.actors.size+' / '+roomLimit,Array.from(sim.actors.values(),({user,local})=>
-    '<div class="member"><span class="dot" style="background:'+costumes[user.color]+'"></span><b>'+user.name+(local?' (kamu)':'')+'</b>'+(user.spectator?'Penonton':'Pemain')+'</div>').join('')+
+    '<div class="member'+(user.offline?' off':'')+'"><span class="dot" style="background:'+(user.offline?'#90909e':costumes[user.color%costumes.length])+'"></span><b>'+user.name+(local?' (kamu)':'')+'</b>'+(user.offline?'Terputus':user.spectator?'Penonton':'Pemain')+'</div>').join('')+
     '<div class="limitRow"><span>Maks. pemain ruang</span><div class="stepper"><button type="button" class="soft" id="limitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="limitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div>'+
     '<button class="gold wide" id="more">'+icon('UserRoundPlus')+'Undang pemain</button>')
   $('#limitDec').onclick=()=>{if(roomLimit>minLimit)send({type:'limit',limit:roomLimit-1})}
@@ -261,7 +273,7 @@ function gesture(i){
   hide()
 }
 function select(i){
-  if(i>=4){
+  if(isTable(i)||isLaptop(i,sim.props)){
     hide()
     if(distance(i)>2.15||isDownstairs(me.z)){
       if(me.sitting)return notify('Berdiri dahulu untuk mendekati barang.')
@@ -273,29 +285,33 @@ function select(i){
     return take(i)
   }
   if(camera===1||camera===5)setView(0)
-  show('move',furniture[i].name,'<p>Geser atau ketuk lantai untuk memindahkan.</p><div class="row"><button class="soft" id="rotate">'+icon('RotateCw')+'Putar</button><button class="gold" id="done">Selesai</button></div>')
+  show('move',sim.props[i].name,'<p>Geser atau ketuk lantai untuk memindahkan.</p><div class="row"><button class="soft" id="rotate">'+icon('RotateCw')+'Putar</button><button class="gold" id="done">Selesai</button></div>')
   chosen=i;sim.choose(i)
   $('#rotate').onclick=()=>{moveProp(i,{...sim.props[i],a:sim.props[i].a+Math.PI/4},false);flush()}
   $('#done').onclick=hide
 }
 function avatar(){
-  const hairs=['Ikal','Cepol','Bob']
-  show('avatar','Karakter saya','<form><label for="name">Nama panggung</label><input id="name" maxlength="18" required><label>Warna baju</label><div class="row swatches">'+costumes.map((c,i)=>'<button type="button" aria-label="Warna '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Gaya rambut</label><div class="row hair">'+hairs.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><button class="gold wide">Simpan</button></form>')
+  show('avatar','Karakter saya','<form><label for="name">Nama panggung</label><input id="name" maxlength="18" required><label>Warna baju</label><div class="row swatches">'+costumes.map((c,i)=>'<button type="button" aria-label="Warna '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Warna kulit</label><div class="row swatches tones">'+tones.map((c,i)=>'<button type="button" aria-label="Kulit '+(i+1)+'" style="--c:'+c+'"></button>').join('')+'</div><label>Gaya rambut</label><div class="row hair">'+hairs.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><label>Aksesori</label><div class="row acc">'+accessories.map(v=>'<button type="button" class="soft">'+v+'</button>').join('')+'</div><button class="gold wide">Simpan</button></form>')
   $('#name').value=me.name
-  for(const [key,selector] of [['color','.swatches'],['hair','.hair']]){
+  if(!Number.isInteger(me.tone))me.tone=me.hair%tones.length
+  if(!Number.isInteger(me.acc))me.acc=0
+  for(const [key,selector] of [['color','.swatches:not(.tones)'],['tone','.tones'],['hair','.hair'],['acc','.acc']]){
     const buttons=panel.querySelectorAll(selector+' button')
-    buttons[me[key]].classList.add('selected')
+    buttons[me[key]]?.classList.add('selected')
     buttons.forEach((button,i)=>button.onclick=()=>{
-      buttons[me[key]].classList.remove('selected')
+      buttons[me[key]]?.classList.remove('selected')
       button.classList.add('selected')
       me[key]=i;dirty=true
     })
   }
   panel.querySelector('form').onsubmit=e=>{
     e.preventDefault()
+    const prevEgg=easterEgg(me.name)
     me.name=guestName($('#name').value)||me.name
-    profile={name:me.name,hair:me.hair,color:me.color}
-    dirty=true;hide()
+    profile={name:me.name,hair:me.hair,color:me.color,acc:me.acc,tone:me.tone}
+    dirty=true;flush();hide()
+    const egg=easterEgg(me.name)
+    if(egg&&egg!==prevEgg)notify(EASTER_EGGS[egg].notice)
   }
 }
 const controls={
@@ -311,9 +327,14 @@ const controls={
   avatar,
   pose(){show('pose','Gestur','');panel.classList.add('emotes');options(gestures,me.pose,gesture,true)},
   prop(){
-    show('prop','Properti panggung','<p>Pilih meja untuk mendekati atau mengangkatnya. Geser properti lain di lantai.</p>')
-    const order=[...tables,5,1,2,0,3]
-    options(order.map(i=>sim.props[i].name+(i>=4?' · '+(sim.props[i].x>7.5?'Samping':'Panggung'):'')),-1,n=>select(order[n]))
+    const sc=stoolIndices(sim.props).length,lc=laptopIndices(sim.props).length
+    show('prop','Properti panggung','<p>Pilih meja/laptop untuk diangkat, atau tambah bangku & laptop baru (maks. 10).</p><div class="row spawnRow"><button class="soft" id="spawnStool" '+(sc>=MAX_STOOLS?'disabled':'')+'>'+icon('Plus')+'Bangku ('+sc+'/'+MAX_STOOLS+')</button><button class="soft" id="spawnLaptop" '+(lc>=MAX_LAPTOPS?'disabled':'')+'>'+icon('Plus')+'Laptop ('+lc+'/'+MAX_LAPTOPS+')</button></div>')
+    $('#spawnStool').onclick=()=>{flush();send({type:'spawn',kind:'stool'})}
+    $('#spawnLaptop').onclick=()=>{flush();send({type:'spawn',kind:'laptop'})}
+    const extraLaptops=laptopIndices(sim.props).filter(i=>i!==5)
+    const extraStools=stoolIndices(sim.props).filter(i=>i!==1)
+    const order=[...tables,5,1,2,0,3,...extraLaptops,...extraStools]
+    options(order.map(i=>sim.props[i].name+((isTable(i)||isLaptop(i,sim.props))?' · '+(sim.props[i].x>7.5?'Samping':'Panggung'):'')),-1,n=>select(order[n]))
     panel.classList.add('inventory')
   },
   camera(){
@@ -394,12 +415,44 @@ $('#leave').onclick=()=>{
 }
 $('#guide').onclick=()=>{
   dialog('Panduan latihan','<div class="manual">'+[
-    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
-  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Gunakan tangga di sisi kiri/kanan depan panggung atau tekan <b>G</b> untuk turun ke lantai bawah di depan panggung. Tekan <b>V</b> kapan saja untuk beralih antara mode FPP dan TPP.</p><p>Dekati meja untuk melihat tombol aksi. Hijau berarti barang bisa ditaruh. Dekatkan laptop ke meja agar menempel.</p>')
+    ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gendong / turunkan pemain','C'],['Ability Easter Egg','X'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
+  ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Coba ganti nama karakter ke <b>Gun</b>, <b>Fireball</b>, <b>Blackhole</b>, <b>Thunder</b>, atau <b>Tornado</b> untuk membuka kekuatan unik (tekan <b>X</b>)!</p><p>Di menu <b>Properti</b> kamu bisa spawn hingga 10 bangku & 10 laptop. Gunakan tangga atau <b>G</b> untuk ke lantai bawah.</p>')
 }
 const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
 function nearestTable(){
   return tables.reduce((best,i)=>distance(i)<distance(best)?i:best)
+}
+function nearestFrom(indices){
+  return indices.reduce((best,i)=>distance(i)<distance(best)?i:best,indices[0])
+}
+function nearestCarryTarget(){
+  let best=null,dist=Infinity
+  for(const {user} of sim.actors.values()){
+    if(user.id===me.id||user.spectator||user.offline||user.sitting||user.hold!==-1||user.carry||user.carriedBy)continue
+    const d=Math.hypot(me.x-user.x,me.z-user.z)
+    if(d<=1.95&&d<dist){dist=d;best=user}
+  }
+  return best
+}
+let lastAbility=0
+function useAbility(){
+  const kind=easterEgg(me.name)
+  if(!kind||me.spectator||me.carriedBy)return
+  const now=Date.now()
+  if(now-lastAbility<EASTER_EGGS[kind].cooldown)return
+  lastAbility=now
+  let aim=me.a
+  if(kind==='gun'||kind==='fireball'){
+    const fx=Math.sin(me.a),fz=Math.cos(me.a)
+    let best=12
+    for(const {user} of sim.actors.values()){
+      if(user.id===me.id||user.spectator||user.offline)continue
+      const dx=user.x-me.x,dz=user.z-me.z,d=Math.hypot(dx,dz)
+      if(d>.3&&d<best&&(dx*fx+dz*fz)/d>.82){best=d;aim=Math.atan2(dx,dz)}
+    }
+  }
+  flush()
+  send({type:'ability',kind,x:round3(me.x),z:round3(me.z),a:round3(aim)})
 }
 function take(index){
   flush()
@@ -408,9 +461,19 @@ function take(index){
 function interact(k){
   if(!connected)return
   if(k==='g'){toggleFloor();return}
+  if(k==='x'){useAbility();return}
+  if(k==='c'){
+    flush()
+    if(me.carry||me.carriedBy)return send({type:'carry'})
+    const target=nearestCarryTarget()
+    if(target)send({type:'carry',targetId:target.id})
+    else notify('Dekati pemain lain untuk menggendong.')
+    return
+  }
   if(k==='f'){flush();send({type:'sit'});return}
   const table=nearestTable()
-  take(k==='l'||(distance(table)>2.15&&distance(5)<=2.15)?5:table)
+  const lap=nearestFrom(laptopIndices(sim.props))
+  take(k==='l'||(distance(table)>2.15&&distance(lap)<=2.15)?lap:table)
 }
 let previous='',wing,downState
 setInterval(()=>{
@@ -424,16 +487,28 @@ setInterval(()=>{
     $('#floor').innerHTML=icon(downState?'ArrowUpFromLine':'ArrowDownFromLine')+'<span>'+(downState?'Lt. Atas':'Lt. Bawah')+'</span>'
   }
   if(connected&&!active&&!modal.open&&!isSpectator(camera)&&!me.spectator){
-    if(me.sitting)actions.push(['f','Berdiri'])
+    if(me.carriedBy)actions.push(['c','Turun dari gendongan'])
+    else if(me.carry){
+      const rider=sim.actors.get(me.carry)?.user.name||'pemain'
+      actions.push(['c','Turunkan '+rider])
+    }else if(me.sitting)actions.push(['f','Berdiri'])
     else if(me.hold>=0){
       const p=placement(me,sim.props,me.hold)
-      actions.push(['e',p.valid?(p.onTable?'Taruh di meja':'Letakkan '+furniture[me.hold].name.toLowerCase()):'Posisi tidak pas'])
-    }else if(!isDownstairs(me.z)){
-      const table=nearestTable()
-      if(distance(table)<=2.15)actions.push(['e','Bawa '+furniture[table].name.toLowerCase()])
-      if(distance(5)<=2.15)actions.push(['l','Bawa laptop'])
-      if(distance(1)<=1.55)actions.push(['f','Duduk'])
+      actions.push(['e',p.valid?(p.onTable?'Taruh di meja':'Letakkan '+sim.props[me.hold].name.toLowerCase()):'Posisi tidak pas'])
+    }else{
+      if(!isDownstairs(me.z)){
+        const table=nearestTable()
+        const lap=nearestFrom(laptopIndices(sim.props))
+        const stool=nearestFrom(stoolIndices(sim.props))
+        if(distance(table)<=2.15)actions.push(['e','Bawa '+sim.props[table].name.toLowerCase()])
+        if(distance(lap)<=2.15)actions.push(['l','Bawa '+sim.props[lap].name.toLowerCase()])
+        if(distance(stool)<=1.55)actions.push(['f','Duduk'])
+      }
+      const target=nearestCarryTarget()
+      if(target)actions.push(['c','Gendong '+target.name])
     }
+    const egg=easterEgg(me.name)
+    if(egg&&!me.carriedBy)actions.push(['x',EASTER_EGGS[egg].label])
   }
   const html=actions.map(([key,text])=>'<button data-key="'+key+'"><kbd>'+key.toUpperCase()+'</kbd>'+text+'</button>').join('')
   if(previous!==html){previous=html;action.innerHTML=html}
@@ -448,7 +523,8 @@ window.onkeydown=e=>{
   if(key==='v')return setView(camera===1?5:1)
   if(isSpectator(camera)||me.spectator)return
   if(key==='g')return toggleFloor()
-  if(['e','l','f'].includes(key))interact(key)
+  if(key===' '&&me.carriedBy)return interact('c')
+  if(['e','l','f','c','x'].includes(key))interact(key)
   else if(/^[0-9]$/.test(key))gesture(+key)
   else sim.keys.add(key)
 }

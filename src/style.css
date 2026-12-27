@@ -9,6 +9,7 @@ body{margin:0;background:#140d19;color:#fffaf4;font:600 14px Manrope,sans-serif;
 #shade{background:linear-gradient(#0906119e,transparent 21%,transparent 72%,#080611b8),radial-gradient(ellipse at center,transparent 53%,#0c02116b)}
 .tag{position:absolute;display:flex;align-items:center;gap:6px;background:#14101de0;border:var(--border);border-radius:18px;padding:5px 10px;font-size:12px;font-weight:750;white-space:nowrap;box-shadow:0 3px 10px #100b1f38;will-change:transform}
 .tag.self{border-color:#ffdc9077}
+.tag.offline{opacity:.65;color:#bbb8c4;border-color:#ffffff1c}
 .tag .dot{margin:0}
 .tag.self .dot{background:var(--gold)!important}
 button,input{font:inherit;color:inherit;outline-offset:3px}
@@ -114,7 +115,11 @@ nav button.on{background:#ffda8a20}
 .swatches{flex-wrap:wrap;justify-content:flex-start;gap:8px}
 .swatches button{width:30px;max-width:30px;min-height:30px;background:var(--c);border-radius:50%;border:3px solid transparent;background-clip:padding-box}
 .swatches .selected{outline:2px solid var(--gold)}
-.hair button{font-size:12px}
+.hair,.acc{flex-wrap:wrap;gap:6px}
+.hair button,.acc button{font-size:12px;min-height:36px;flex:1 1 30%}
+.spawnRow{margin:6px 0 8px}
+.spawnRow button{font-size:12px;min-height:38px;color:var(--gold)}
+.member.off{opacity:.62}
 .member{padding:10px 3px}
 .member b{flex:1}
 .member svg{width:16px}

@@ -1,10 +1,12 @@
 import {Client} from 'colyseus.js'
-import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy} from 'lucide'
+import {createElement,Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy,Moon,Flame,Sparkles} from 'lucide'
 import {world} from './world.js'
-import {costumes,hairs,accessories,tones,gestures,furniture,guestName,LIMIT,MAX_STOOLS,MAX_LAPTOPS,placement,tables,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs,floorY,easterEgg,EASTER_EGGS} from './shared.js'
+import {costumes,hairs,accessories,tones,gestures,furniture,guestName,LIMIT,MAX_STOOLS,MAX_LAPTOPS,VENUES,VENUE_IDS,validVenue,placement,tables,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs,floorY,easterEgg,EASTER_EGGS} from './shared.js'
 import {unlockAudio,isBgmMuted,setBgmMuted,playSfx} from './audio.js'
 
-const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy}
+const icons={Drama,Gamepad2,Shirt,PersonStanding,Camera,Armchair,ArrowRightFromLine,ArrowLeftFromLine,ArrowDownFromLine,ArrowUpFromLine,UserRoundPlus,ChevronDown,Copy,MousePointer2,CircleHelp,Maximize,Minimize,RotateCw,RotateCcw,X,Plus,DoorOpen,Link,Check,ChevronRight,Music,VolumeX,Trophy,Moon,Flame,Sparkles}
+const VENUE_ICON={theater:'Drama',moon:'Moon',mars:'Flame'}
+const pingClass=ms=>ms<85?'good':ms<170?'mid':'bad'
 const isSpectator=v=>v===3||v===4
 const icon=name=>createElement(icons[name],{'aria-hidden':'true'}).outerHTML
 const round3=n=>Math.round(n*1000)/1000
@@ -38,10 +40,20 @@ export function initLakon(){
   const playerId=getPlayerId()
   const colyseus=new Client(getColyseusUrl())
 
-  let active='',colyseusRoom=null,room='',roomLimit=LIMIT,me=null
+  let active='',colyseusRoom=null,room='',roomLimit=LIMIT,roomVenue='theater',ownerId='',me=null,myPing=0,firstPongSent=false
   let moveDirty=false,metaDirty=false,retry=null,toastTimer=null
   let chosen=-1,camera=0,profile=null,connected=false,token=null,delay=800
   let sessionId=null,sessionStartedAt=0,baseScore=0,sessionScore=0,sessionHits=0,sessionEmotes=0
+
+  function updateVenueBadge(){
+    const info=VENUES[roomVenue]||VENUES.theater
+    const el=$('#venueTag')
+    if(el){
+      el.textContent=info.short
+      el.dataset.venue=info.id
+    }
+  }
+  updateVenueBadge()
 
   const mvRaw=new ArrayBuffer(16),mvDv=new DataView(mvRaw),mvBytes=new Uint8Array(mvRaw)
   const changedProps=new Map(),propGuard=new Map()
@@ -88,7 +100,7 @@ export function initLakon(){
   }
 
   // Dipanggil HANYA sekali saat masuk room -> Supabase via Next.js API
-  async function startSessionApi(code){
+  async function startSessionApi(code,venue){
     sessionStartedAt=Date.now()
     sessionScore=0;sessionHits=0;sessionEmotes=0
     try{
@@ -96,7 +108,7 @@ export function initLakon(){
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
-          playerId,roomCode:code,
+          playerId,roomCode:code,venue:validVenue(venue),
           name:me?.name,color:me?.color,hair:me?.hair,acc:me?.acc,tone:me?.tone
         })
       })
@@ -174,8 +186,9 @@ export function initLakon(){
       send({type:'state',x:round3(me.x),z:round3(me.z),a:round3(me.a),pose:me.pose,color:me.color,hair:me.hair,acc:me.acc,tone:me.tone,name:me.name})
       metaDirty=false;moveDirty=false
     }else if(moveDirty){
+      const py=Number.isFinite(me.y)?me.y:floorY(me.x,me.z)
       mvDv.setFloat32(0,me.x,true)
-      mvDv.setFloat32(4,floorY(me.x,me.z),true)
+      mvDv.setFloat32(4,py,true)
       mvDv.setFloat32(8,me.z,true)
       mvDv.setFloat32(12,me.a,true)
       colyseusRoom.sendBytes('mv',mvBytes)
@@ -189,6 +202,11 @@ export function initLakon(){
     changedProps.clear()
   }
   const flushTimer=setInterval(flush,55)
+  function sendPing(){
+    if(!connected||!colyseusRoom)return
+    colyseusRoom.send('ping',{t:performance.now(),rtt:myPing||undefined})
+  }
+  const pingTimer=setInterval(sendPing,2200)
 
   function handlePacket(m){
     switch(m.type){
@@ -198,7 +216,7 @@ export function initLakon(){
         const previous=me
         delay=800;token=m.token
         connected=true
-        me=m.user;room=m.code;roomLimit=m.limit||LIMIT;chosen=-1
+        me=m.user;room=m.code;roomLimit=m.limit||LIMIT;roomVenue=validVenue(m.venue);ownerId=m.ownerId||'';chosen=-1;myPing=0;firstPongSent=false
         $('#pose').classList.remove('selected')
         moveDirty=false;metaDirty=false;changedProps.clear()
         if(resume){
@@ -207,16 +225,20 @@ export function initLakon(){
           metaDirty=true;flush()
         }else{
           if(profile){Object.assign(me,profile);metaDirty=true}
-          startSessionApi(room)
+          startSessionApi(room,roomVenue)
         }
         history.replaceState(null,'','?r='+room)
         $('#status').className='online'
         $('#code').textContent=room
+        updateVenueBadge()
         hide();modal.close();modal.replaceChildren()
-        sim.reset(me,m.users,m.props)
+        sim.reset(me,m.users,m.props,roomVenue)
         setView(resume?camera:0)
         $('#pose').classList.toggle('selected',!!me.pose)
         members()
+        sendPing()
+        if(!resume&&roomVenue==='moon')notify('Lokasi Bulan aktif! Tekan Spasi untuk loncat & melayang.')
+        else if(!resume&&roomVenue==='mars')notify('Lokasi Mars aktif! Hati-hati badai debu Mars.')
         break
       }
       case 'entered':
@@ -274,6 +296,28 @@ export function initLakon(){
         if(active==='rooms')controls.rooms()
         notify('Batas pemain ruang diubah menjadi '+roomLimit)
         break
+      case 'venue':
+        roomVenue=validVenue(m.venue)
+        updateVenueBadge()
+        sim.setVenue(roomVenue)
+        updateHints()
+        if(active==='rooms')controls.rooms()
+        notify('Lokasi teater diganti ke '+VENUES[roomVenue].name+(roomVenue==='moon'?' · Tekan Spasi untuk melayang!':''))
+        break
+      case 'owner':
+        ownerId=m.ownerId||''
+        members()
+        if(active==='rooms')controls.rooms()
+        break
+      case 'pings':
+        if(m.map&&typeof m.map==='object'){
+          for(const [uid,ms] of Object.entries(m.map)){
+            const entry=sim.actors.get(uid)
+            if(entry&&!entry.local)entry.user.ping=ms
+          }
+          if(active==='users')members()
+        }
+        break
       case 'spawned':
         sim.props[m.index]=m.prop
         sim.syncProps()
@@ -298,7 +342,7 @@ export function initLakon(){
   }
 
   let intentionalLeave=false
-  async function connect(code='',limit){
+  async function connect(code='',limit,venue){
     clearTimeout(retry)
     if(colyseusRoom){
       intentionalLeave=true
@@ -309,10 +353,20 @@ export function initLakon(){
     }
     intentionalLeave=false
     try{
-      const opts={token:code&&code===room?token:undefined,limit}
+      const opts={token:code&&code===room?token:undefined,limit,venue:venue?validVenue(venue):undefined}
       const r=code?await colyseus.joinById(code,opts):await colyseus.create('lakon',opts)
       colyseusRoom=r
       r.onMessage('pkt',handlePacket)
+      r.onMessage('pong',data=>{
+        if(typeof data?.t!=='number')return
+        myPing=Math.max(1,Math.min(9999,Math.round(performance.now()-data.t)))
+        if(me)me.ping=myPing
+        if(!firstPongSent){
+          firstPongSent=true
+          r.send('ping',{t:performance.now(),rtt:myPing})
+        }
+        if(active==='users')members()
+      })
       // Receive compact 20-byte binary Float32Array([slot, x, y, z, a]) for 60 FPS lerp!
       r.onMessage('mv',bytes=>{
         if(!bytes)return
@@ -333,7 +387,7 @@ export function initLakon(){
         $('#status').className=''
         if(intentionalLeave)return
         notify('Koneksi terputus. Menyambungkan kembali…')
-        retry=setTimeout(()=>connect(room||code),delay+Math.random()*400)
+        retry=setTimeout(()=>connect(room||code,limit,venue),delay+Math.random()*400)
         delay=Math.min(delay*2,15000)
       })
     }catch(err){
@@ -344,23 +398,26 @@ export function initLakon(){
         $('#error').textContent='Ruang tidak ditemukan atau penuh. Periksa kode ruang.'
       }else{
         notify('Gagal terhubung ke server Colyseus. Mencoba lagi…')
-        retry=setTimeout(()=>connect(code,limit),delay+Math.random()*400)
+        retry=setTimeout(()=>connect(code,limit,venue),delay+Math.random()*400)
         delay=Math.min(delay*2,15000)
       }
     }
   }
 
-  function switchRoom(code='',limit){
+  function switchRoom(code='',limit,venue){
     if(code&&code===room&&connected){modal.close();hide();return}
-    connect(code,limit)
+    connect(code,limit,venue)
   }
 
   function members(){
     $('#count').textContent=sim.actors.size+'/'+roomLimit
     if(active!=='users')return
     const minLimit=Math.max(2,sim.actors.size)
-    show('users','Pemain · '+sim.actors.size+' / '+roomLimit,Array.from(sim.actors.values(),({user,local})=>
-      '<div class="member'+(user.offline?' off':'')+'"><span class="dot" style="background:'+(user.offline?'#90909e':costumes[user.color%costumes.length])+'"></span><b>'+user.name+(local?' (kamu)':'')+'</b>'+(user.offline?'Terputus':user.spectator?'Penonton':'Pemain')+'</div>').join('')+
+    show('users','Pemain · '+sim.actors.size+' / '+roomLimit,Array.from(sim.actors.values(),({user,local})=>{
+      const p=!user.offline&&Number.isFinite(user.ping)&&user.ping>0?'<span class="ping '+pingClass(user.ping)+'">'+Math.round(user.ping)+'ms</span>':''
+      const crown=user.id===ownerId?'<span class="ownerBadge">Pemilik</span>':''
+      return '<div class="member'+(user.offline?' off':'')+'"><span class="dot" style="background:'+(user.offline?'#90909e':costumes[user.color%costumes.length])+'"></span><b>'+user.name+(local?' (kamu)':'')+crown+'</b><span class="mMeta">'+p+(user.offline?'Terputus':user.spectator?'Penonton':'Pemain')+'</span></div>'
+    }).join('')+
       '<div class="limitRow"><span>Maks. pemain ruang</span><div class="stepper"><button type="button" class="soft" id="limitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="limitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div>'+
       '<button class="gold wide" id="more">'+icon('UserRoundPlus')+'Undang pemain</button>')
     $('#limitDec').onclick=()=>{if(roomLimit>minLimit)send({type:'limit',limit:roomLimit-1})}
@@ -441,10 +498,32 @@ export function initLakon(){
     $('#copyCode').onclick=e=>copy(room,e.currentTarget)
     if(['localhost','127.0.0.1'].includes(location.hostname))$('#localNote').textContent='Alamat localhost hanya berlaku di perangkat ini. Deploy Colyseus ke Fly.io (sin) dan Next.js ke Vercel untuk latihan jarak jauh.'
   }
+  function createRoomDialog(){
+    let selectedVenue=roomVenue||'theater'
+    let selectedLimit=roomLimit||LIMIT
+    const cards=VENUE_IDS.map(id=>{
+      const v=VENUES[id]
+      return '<button type="button" class="venueCard'+(id===selectedVenue?' selected':'')+'" data-venue="'+id+'"><span class="vIcon">'+icon(VENUE_ICON[id])+'</span><span class="vInfo"><strong>'+v.name+'</strong><small>'+v.desc+'</small></span></button>'
+    }).join('')
+    dialog('Buat ruang baru','<label>Pilih lokasi teater</label><div class="venueGrid">'+cards+'</div><div class="limitRow"><span>Maks. pemain ruang</span><div class="stepper"><button type="button" class="soft" id="newLimitDec">−</button><b id="newLimitVal">'+selectedLimit+'</b><button type="button" class="soft" id="newLimitInc">+</button></div></div><button class="gold wide" id="confirmCreate">'+icon('Plus')+'Buat Ruang</button>')
+    const syncStepper=()=>{
+      $('#newLimitVal').textContent=selectedLimit
+      $('#newLimitDec').disabled=selectedLimit<=2
+      $('#newLimitInc').disabled=selectedLimit>=LIMIT
+    }
+    syncStepper()
+    modal.querySelectorAll('.venueCard').forEach(btn=>btn.onclick=()=>{
+      selectedVenue=btn.dataset.venue
+      modal.querySelectorAll('.venueCard').forEach(b=>b.classList.toggle('selected',b===btn))
+    })
+    $('#newLimitDec').onclick=()=>{if(selectedLimit>2){selectedLimit--;syncStepper()}}
+    $('#newLimitInc').onclick=()=>{if(selectedLimit<LIMIT){selectedLimit++;syncStepper()}}
+    $('#confirmCreate').onclick=()=>switchRoom('',selectedLimit,selectedVenue)
+  }
   function joinDialog(){
     dialog('Gabung ruang','<form><label for="joinCode">Kode ruang</label><input id="joinCode" placeholder="6 karakter" required maxlength="6" autocomplete="off"><div id="error"></div><button class="gold wide">Gabung</button></form><button id="newRoom" class="soft wide">'+icon('Plus')+'Buat ruang baru</button>')
     $('#joinCode').focus()
-    $('#newRoom').onclick=()=>switchRoom()
+    $('#newRoom').onclick=()=>createRoomDialog()
     modal.querySelector('form').onsubmit=e=>{
       e.preventDefault()
       const code=$('#joinCode').value.trim().toUpperCase()
@@ -509,10 +588,17 @@ export function initLakon(){
   const controls={
     rooms(){
       const minLimit=Math.max(2,sim.actors.size)
-      show('rooms','Ruang latihan','<div class="limitRow"><span>Maks. pemain ruang ini</span><div class="stepper"><button type="button" class="soft" id="roomLimitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="roomLimitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div><button class="option" id="create">'+icon('Plus')+'Buat ruang baru</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
+      const isOwner=!ownerId||ownerId===me?.id
+      const venueBtns=VENUE_IDS.map(id=>
+        '<button type="button" class="soft'+(id===roomVenue?' selected':'')+'" data-venue="'+id+'" '+(isOwner?'':'disabled')+'>'+icon(VENUE_ICON[id])+VENUES[id].short+'</button>'
+      ).join('')
+      show('rooms','Ruang latihan','<label style="margin-top:0">Lokasi teater'+(isOwner?' (Pemilik ruang)':' (Hanya pemilik)')+'</label><div class="venueRow">'+venueBtns+'</div><div class="limitRow"><span>Maks. pemain ruang ini</span><div class="stepper"><button type="button" class="soft" id="roomLimitDec" '+(roomLimit<=minLimit?'disabled':'')+' aria-label="Kurangi batas">−</button><b>'+roomLimit+'</b><button type="button" class="soft" id="roomLimitInc" '+(roomLimit>=LIMIT?'disabled':'')+' aria-label="Tambah batas">+</button></div></div><button class="option" id="create">'+icon('Plus')+'Buat ruang baru (pilih lokasi)</button><button class="option" id="join">'+icon('DoorOpen')+'Gabung dengan kode</button>')
+      panel.querySelectorAll('.venueRow button').forEach(b=>b.onclick=()=>{
+        if(isOwner&&b.dataset.venue!==roomVenue)send({type:'venue',venue:b.dataset.venue})
+      })
       $('#roomLimitDec').onclick=()=>{if(roomLimit>minLimit)send({type:'limit',limit:roomLimit-1})}
       $('#roomLimitInc').onclick=()=>{if(roomLimit<LIMIT)send({type:'limit',limit:roomLimit+1})}
-      $('#create').onclick=()=>switchRoom('',roomLimit)
+      $('#create').onclick=()=>createRoomDialog()
       $('#join').onclick=joinDialog
     },
     users(){hide();active='users';members()},
@@ -550,6 +636,10 @@ export function initLakon(){
   for(const [key,fn] of Object.entries(controls))$('#'+key).onclick=()=>{if(connected||key==='board')active===key?hide():fn()}
   $('#copy').onclick=()=>copy(room)
   $('#invite').onclick=invite
+  function updateHints(){
+    const jumpHint=VENUES[roomVenue]?.canJump?'<span><kbd>Spasi</kbd> Loncat</span>':''
+    $('#hints').innerHTML=camera===4?'<span>Seret untuk memutar · Gulir untuk zoom · Seret kanan untuk geser</span>':camera===3?'<span>Kursi penonton</span>':camera===1?'<span>FPP · WASD jalan · Seret untuk lihat</span><span><kbd>V</kbd> ke TPP</span><span><kbd>G</kbd> Lantai</span>'+jumpHint:camera===5?'<span>TPP · WASD jalan · Seret putar · Gulir zoom</span><span><kbd>V</kbd> ke FPP</span><span><kbd>G</kbd> Lantai</span>'+jumpHint:defaultHints+jumpHint
+  }
   function setView(i){
     hide()
     const spectate=isSpectator(i)
@@ -561,7 +651,7 @@ export function initLakon(){
     document.body.dataset.view=i
     document.body.classList.toggle('watch',spectate)
     $('#backPlay').hidden=!spectate
-    $('#hints').innerHTML=i===4?'<span>Seret untuk memutar · Gulir untuk zoom · Seret kanan untuk geser</span>':i===3?'<span>Kursi penonton</span>':i===1?'<span>FPP · WASD jalan · Seret untuk lihat</span><span><kbd>V</kbd> ke TPP</span><span><kbd>G</kbd> Lantai</span>':i===5?'<span>TPP · WASD jalan · Seret putar · Gulir zoom</span><span><kbd>V</kbd> ke FPP</span><span><kbd>G</kbd> Lantai</span>':defaultHints
+    updateHints()
     if(i===4)notify('Seret untuk memutar. Gunakan dua jari atau roda mouse untuk zoom.')
     if(i===1)notify('Mode FPP (Orang pertama) · Tekan V untuk TPP')
     if(i===5)notify('Mode TPP (Orang ketiga) · Tekan V untuk FPP')
@@ -612,8 +702,8 @@ export function initLakon(){
   }
   $('#guide').onclick=()=>{
     dialog('Panduan latihan','<div class="manual">'+[
-      ['Jalan','WASD / klik lantai'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gendong / turunkan pemain','C'],['Ability Easter Egg','X'],['Mute / nyalakan musik','M'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
-    ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Ganti nama karakter ke <b>Gun</b>, <b>Fireball</b>, <b>Blackhole</b>, <b>Thunder</b>, atau <b>Tornado</b>! Arahkan kursor lalu tekan <b>X</b>. Petir & Fireball bikin gosong lalu respawn; Tornado bikin berputar-putar!</p><p>Sync real-time berjalan via <b>Colyseus</b> (biner 18 Hz + lerp 60 FPS), skor & akun disimpan ke <b>Supabase</b> saat masuk & keluar sesi.</p>')
+      ['Jalan','WASD / klik lantai'],['Loncat & melayang (Bulan / Mars)','Spasi'],['Putar di tempat','Q / R'],['Ganti FPP / TPP','V'],['Turun / naik lantai bawah','G'],['Ambil atau taruh meja','E'],['Bawa atau taruh laptop','L'],['Duduk / berdiri di bangku','F'],['Gendong / turunkan pemain','C'],['Ability Easter Egg','X'],['Mute / nyalakan musik','M'],['Gestur / netral','1–9 / 0'],['Kamera / peran','K']
+    ].map(([label,key])=>'<div class="split">'+label+'<b>'+key+'</b></div>').join('')+'</div><p>Pilih lokasi <b>Teater Utama</b>, <b>Bulan</b> (gravitasi rendah, loncat & melayang!), atau <b>Mars</b> (badai debu & kubah merah) saat membuat ruang baru.</p><p>Ganti nama karakter ke <b>Gun</b>, <b>Fireball</b>, <b>Blackhole</b>, <b>Thunder</b>, atau <b>Tornado</b> lalu tekan <b>X</b>!</p>')
   }
   const distance=i=>Math.hypot(me.x-sim.props[i].x,me.z-sim.props[i].z)
   function nearestTable(){
@@ -661,6 +751,7 @@ export function initLakon(){
   }
   function interact(k){
     if(!connected)return
+    if(k==='space'){sim.jump();return}
     if(k==='g'){toggleFloor();return}
     if(k==='x'){useAbility();return}
     if(k==='c'){
@@ -710,8 +801,11 @@ export function initLakon(){
       }
       const egg=easterEgg(me.name)
       if(egg&&!me.carriedBy)actions.push(['x',EASTER_EGGS[egg].label])
+      if(VENUES[roomVenue]?.canJump&&!me.sitting&&!me.carriedBy){
+        actions.push(['space',roomVenue==='moon'?'Loncat (Melayang)':'Loncat Mars'])
+      }
     }
-    const html=actions.map(([key,text])=>'<button data-key="'+key+'"><kbd>'+key.toUpperCase()+'</kbd>'+text+'</button>').join('')
+    const html=actions.map(([key,text])=>'<button data-key="'+key+'"><kbd>'+(key==='space'?'SPASI':key.toUpperCase())+'</kbd>'+text+'</button>').join('')
     if(previous!==html){previous=html;action.innerHTML=html}
   },100)
   action.onclick=e=>{const b=e.target.closest('button');if(b)interact(b.dataset.key)}
@@ -726,7 +820,12 @@ export function initLakon(){
     if(key==='v')return setView(camera===1?5:1)
     if(isSpectator(camera)||me.spectator)return
     if(key==='g')return toggleFloor()
-    if(key===' '&&me.carriedBy)return interact('c')
+    if(key===' '){
+      e.preventDefault()
+      if(me.carriedBy)return interact('c')
+      if(VENUES[roomVenue]?.canJump)sim.jump()
+      return
+    }
     if(['e','l','f','c','x'].includes(key))interact(key)
     else if(/^[0-9]$/.test(key))gesture(+key)
     else sim.keys.add(key)
@@ -748,6 +847,7 @@ export function initLakon(){
 
   return ()=>{
     clearInterval(flushTimer)
+    clearInterval(pingTimer)
     clearInterval(uiTimer)
     clearTimeout(retry)
     window.removeEventListener('keydown',onKeyDown)

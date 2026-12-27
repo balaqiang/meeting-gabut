@@ -2,6 +2,46 @@ export const LIMIT = 10
 export const MAX_STOOLS = 10
 export const MAX_LAPTOPS = 10
 export const LOWER_Y = -1.83
+export const VENUES = {
+  theater: {
+    id: 'theater',
+    name: 'Teater Utama',
+    short: 'Teater',
+    desc: 'Panggung kayu hangat & tirai beludru klasik',
+    gravity: 16,
+    jumpVel: 0,
+    maxJumpY: 0,
+    canJump: false
+  },
+  moon: {
+    id: 'moon',
+    name: 'Bulan (Moon)',
+    short: 'Bulan',
+    desc: 'Gravitasi super kecil — tekan Spasi untuk loncat & melayang!',
+    gravity: 2.05,
+    jumpVel: 3.35,
+    maxJumpY: 4.8,
+    canJump: true
+  },
+  mars: {
+    id: 'mars',
+    name: 'Mars',
+    short: 'Mars',
+    desc: 'Kubah merah dengan badai debu, kawah & gravitasi Mars',
+    gravity: 6.2,
+    jumpVel: 3.05,
+    maxJumpY: 2.2,
+    canJump: true
+  }
+}
+export const VENUE_IDS = ['theater','moon','mars']
+export const validVenue = v => VENUES[v] ? v : 'theater'
+export function clampPlayerY(venue,x,z,y){
+  const base=floorY(x,z)
+  const info=VENUES[venue]||VENUES.theater
+  if(!info.canJump||!Number.isFinite(y))return base
+  return clamp(y,base,base+(info.maxJumpY||0))
+}
 export const costumes = ['#ee743b','#4da8ac','#ad88db','#f5b93d','#dc5974','#6791dc','#84a653','#e8d7bb','#38b27c','#e083b8']
 export const hairs = ['Ikal','Cepol','Bob','Spiky','Kuncir']
 export const accessories = ['Polos','Kacamata','Shades','Mahkota','Headphone']

@@ -30,6 +30,7 @@ export default function HomePage() {
             <span id="status"></span>
             <span className="roomtext">Ruang</span>
             <strong id="code">······</strong>
+            <span id="venueTag" className="venuePill">Teater</span>
             <i data-i="ChevronDown"></i>
           </button>
           <button id="copy" title="Salin kode ruang" aria-label="Salin kode ruang"><i data-i="Copy"></i></button>

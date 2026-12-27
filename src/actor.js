@@ -297,6 +297,7 @@ export function performer(scene,user,local){
     }
 
     const carried=!!user.carriedBy && !!overridePos
+    let airHeight=0
     if(carried){
       root.position.x+=(overridePos.x-root.position.x)*mix
       root.position.y+=(overridePos.y-root.position.y)*mix
@@ -308,9 +309,13 @@ export function performer(scene,user,local){
       const k=local?1:posMix
       root.position.x+=(user.x-root.position.x)*k
       root.position.z+=(user.z-root.position.z)*k
+      const groundY=floorY(root.position.x,root.position.z)
+      const baseY=Number.isFinite(user.y)?Math.max(groundY,user.y):groundY
       const extraLift=spinning?.42+.18*Math.sin(time*14):0
-      const targetY=(!local&&Number.isFinite(user.y)?user.y:floorY(root.position.x,root.position.z))+hitY+extraLift
+      const targetY=baseY+hitY+extraLift
       root.position.y+=(targetY-root.position.y)*(local?1:posMix)
+      airHeight=Math.max(0,root.position.y-groundY-extraLift-hitY)
+      shade.position.y=groundY-root.position.y+.012
       if(spinning)root.rotation.y+=dt*18
       else root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:posMix)
     }
@@ -350,12 +355,14 @@ export function performer(scene,user,local){
       :pose===14?Math.abs(jog)*.11
       :pose===15?Math.abs(discoPhase)*.07
       :pose===16?zenFloat:0
+    const airborne=!carried&&!user.sitting&&airHeight>.12
+    const airMix=airborne?Math.min(1,(airHeight-.12)/.45):0
     // Keep the hips on the 0.93 high seat, with the knees clear of its rim.
     hips.position.y=T.MathUtils.lerp(.85+Math.abs(wave)*.052+bounce,carried?.65:1.084,seated)
     hips.position.z=carried?.05:.17*seated
-    shade.scale.setScalar(Math.max(.35,1-Math.max(0,bounce+hitY)*.65))
-    const lean=off?.16:pose===4?.94-.44*seated:pose===5?.23:pose===10?-.05:pose===9?-.08+.06*Math.sin(time*6.6):pose===14?.15:pose===16?-.04:.104*seated
-    const tilt=pose===8?.14*Math.sin(time*3.6):pose===12?.09*Math.sin(time*2.8):pose===13?.2*Math.sin(time*2.6):pose===15?.18*discoBeat:0
+    shade.scale.setScalar(Math.max(.25,1-Math.max(0,bounce+hitY+airHeight*.45)*.55))
+    const lean=off?.16:airborne?-.12+.08*Math.sin(time*2.6):pose===4?.94-.44*seated:pose===5?.23:pose===10?-.05:pose===9?-.08+.06*Math.sin(time*6.6):pose===14?.15:pose===16?-.04:.104*seated
+    const tilt=airborne?.12*Math.sin(time*2.2):pose===8?.14*Math.sin(time*3.6):pose===12?.09*Math.sin(time*2.8):pose===13?.2*Math.sin(time*2.6):pose===15?.18*discoBeat:0
     const twist=pose===8?.24*Math.sin(time*3.6):pose===14?.16*jog:pose===15?.26*discoBeat:-wave*(carryingProp?.035:.13)
     spine.rotation.x+=(lean-spine.rotation.x)*mix
     spine.rotation.y+=(twist-spine.rotation.y)*mix
@@ -374,11 +381,15 @@ export function performer(scene,user,local){
       const jogLift=pose===14&&!user.sitting&&!carried?Math.max(0,s*jog):0
       const discoLeg=pose===15&&!user.sitting&&!carried?Math.max(0,s*discoPhase)*.35:0
       const zenLeg=pose===16&&!user.sitting&&!carried?1:0
-      thigh.rotation.x=T.MathUtils.lerp(-s*wave*.57-bend*.5-danceBend*.6-hopBend*.55-senamSquat*.9-jogLift*1.15-discoLeg*.5-zenLeg*1.22,carried?-1.2:-1.51,seated)
-      thigh.rotation.z=T.MathUtils.lerp((pose===13&&!user.sitting?s*senamUp*.32:0)+zenLeg*s*.42,carried?s*.28:0,seated)
-      shin.rotation.x=T.MathUtils.lerp(bend+danceBend*1.1+hopBend*1.1+senamSquat*1.6+jogLift*1.55+discoLeg*.9+zenLeg*1.65,carried?.85+s*.1*Math.sin(time*4):1.40+s*.04*breathe,seated)
-      foot.rotation.x=T.MathUtils.lerp(-bend*.3-hopBend*.35-senamSquat*.45+jogLift*.35,.23,seated)
+      const floatKick=airMix*(.42+.18*Math.sin(time*3.4+s*1.4))
+      thigh.rotation.x=T.MathUtils.lerp(-s*wave*.57-bend*.5-danceBend*.6-hopBend*.55-senamSquat*.9-jogLift*1.15-discoLeg*.5-zenLeg*1.22-floatKick,carried?-1.2:-1.51,seated)
+      thigh.rotation.z=T.MathUtils.lerp((pose===13&&!user.sitting?s*senamUp*.32:0)+zenLeg*s*.42+airMix*s*.18,carried?s*.28:0,seated)
+      shin.rotation.x=T.MathUtils.lerp(bend+danceBend*1.1+hopBend*1.1+senamSquat*1.6+jogLift*1.55+discoLeg*.9+zenLeg*1.65+airMix*.72,carried?.85+s*.1*Math.sin(time*4):1.40+s*.04*breathe,seated)
+      foot.rotation.x=T.MathUtils.lerp(-bend*.3-hopBend*.35-senamSquat*.45+jogLift*.35+airMix*.35,.23,seated)
       let x=s*wave*.51,z=s*(.19+.021*breathe),elbow=-.16,side=0
+      if(airborne&&!carryingProp&&!carryingPlayer&&!burnt&&!spinning){
+        x=-.58+.18*Math.sin(time*3+s);z=s*(1.08+.18*Math.cos(time*2.6));elbow=-.32;side=0
+      }
       if(carryingProp){
         // Reach just under the near edge of the tabletop or laptop.
         x=table?-1.12:-.92

@@ -21,6 +21,7 @@ create table if not exists public.sessions (
   id uuid primary key default gen_random_uuid(),
   player_id text not null references public.players(id) on delete cascade,
   room_code text not null,
+  venue text not null default 'theater',
   score_delta integer not null default 0,
   hits integer not null default 0,
   emotes integer not null default 0,
@@ -28,6 +29,9 @@ create table if not exists public.sessions (
   started_at timestamptz not null default now(),
   ended_at timestamptz
 );
+
+-- Jika tabel sessions sudah terlanjur dibuat sebelumnya, tambahkan kolom venue:
+alter table public.sessions add column if not exists venue text not null default 'theater';
 
 create index if not exists idx_players_score on public.players (score desc);
 create index if not exists idx_sessions_player on public.sessions (player_id, started_at desc);

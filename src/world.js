@@ -3,14 +3,16 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {stage} from './stage.js'
 import {performer,angleDelta} from './actor.js'
 import {mesh,flat,box,group,ball,tube,glow} from './shapes.js'
-import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes,isTable,isStool,isLaptop,isMovableDecor,laptopIndices,easterEgg} from './shared.js'
+import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,VENUES,validVenue,isDownstairs,furniture,placement,costumes,isTable,isStool,isLaptop,isMovableDecor,laptopIndices,easterEgg} from './shared.js'
 import {playSfx} from './audio.js'
 
 export function world({change,moveProp,dragState,select,close,onScore}){
   const canvas=document.querySelector('#stage')
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(36,1,.1,80)
   const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
-  const {models,dust,top,right,wing,hall}=stage(scene)
+  const stg=stage(scene)
+  const models=stg.models
+  let currentVenue='theater',velY=0,coyote=0
   const orbit=new OrbitControls(camera,canvas)
   orbit.enabled=false
   orbit.enableDamping=true
@@ -92,7 +94,7 @@ export function world({change,moveProp,dragState,select,close,onScore}){
       const message=point.valid?(point.onTable?'✓ Di atas meja':'✓ Posisi tersedia'):'Geser ke tempat kosong'
       if(hint.textContent!==message)hint.textContent=message
     }
-    for(const model of models)model.visible=wing.visible||model.position.x<=7.5
+    for(const model of models)model.visible=stg.wing.visible||model.position.x<=7.5
     hint.hidden=!guide.visible
   }
   const marker=mesh(scene,new T.RingGeometry(.96,1,56),flat('#ffda78'),0,.026,0)
@@ -333,12 +335,38 @@ export function world({change,moveProp,dragState,select,close,onScore}){
     entry.tag.remove()
     actors.delete(id)
   }
-  function reset(user,others,items){
+  function reset(user,others,items,venue){
+    if(venue)setVenue(venue)
     for(const id of actors.keys())remove(id)
-    target=drag=null;route=[];chosen=-1;props=items;propInit=false;vel.vx=vel.vz=0
+    target=drag=null;route=[];chosen=-1;props=items;propInit=false;vel.vx=vel.vz=0;velY=0;coyote=0
     syncProps()
     add(user,true)
     others.forEach(u=>add(u))
+  }
+  function setVenue(venue){
+    const next=validVenue(venue)
+    currentVenue=next
+    stg.setVenue(next)
+    velY=0;coyote=0
+    if(me){
+      me.y=floorY(me.x,me.z)
+      change()
+    }
+  }
+  function jump(){
+    if(!me||me.spectator||me.sitting||me.carriedBy||isSpectatorView(view)||respawnTimer>0)return false
+    const info=VENUES[currentVenue]||VENUES.theater
+    if(!info.canJump)return false
+    const base=floorY(me.x,me.z)
+    const curY=Number.isFinite(me.y)?Math.max(base,me.y):base
+    if(curY-base>.12&&coyote<=0)return false
+    velY=info.jumpVel
+    coyote=0
+    me.y=Math.max(curY,base+.02)
+    playSfx('jump')
+    spawnRing(me.x,base,me.z,currentVenue==='moon'?'#a8e2ff':'#f59a62',1.35,.42)
+    change()
+    return true
   }
   function resize(){
     viewW=innerWidth;viewH=innerHeight
@@ -379,10 +407,10 @@ export function world({change,moveProp,dragState,select,close,onScore}){
       camHintX=pos.cx
     }
     const showWing=free||(!audience&&focus.z<=4.3&&(focus.x>4.8||(tpp&&camHintX>5.8)))
-    right.visible=!showWing
-    top.visible=!free&&!overhead&&!first&&!tpp
-    wing.visible=showWing
-    hall.visible=first||tpp||free
+    stg.right.visible=!showWing
+    stg.top.visible=!free&&!overhead&&!first&&!tpp
+    stg.wing.visible=showWing
+    stg.hall.visible=first||tpp||free
     camera.up.set(0,1,0)
     if(free){
       camera.rotation.order='XYZ'
@@ -393,7 +421,9 @@ export function world({change,moveProp,dragState,select,close,onScore}){
     if((first||tpp)&&me){
       const riderPos=me.carriedBy&&actors.get(me.carriedBy)?.actor.root.position
       const mx=riderPos?riderPos.x:me.x,mz=riderPos?riderPos.z:me.z
-      const baseY=riderPos?riderPos.y+1.55:floorY(me.x,me.z)
+      const groundY=floorY(me.x,me.z)
+      const meY=Number.isFinite(me.y)?Math.max(groundY,me.y):groundY
+      const baseY=riderPos?riderPos.y+1.55:meY
       if(first){
         tppActualDist=tppDist
         const y=baseY+(me.sitting?2.05:1.93)
@@ -442,10 +472,11 @@ export function world({change,moveProp,dragState,select,close,onScore}){
       }
     }
     if(!me||me.sitting||me.spectator||me.carriedBy||isSpectatorView(view)){
-      vel.vx=vel.vz=0
+      vel.vx=vel.vz=0;velY=0;coyote=0
       return
     }
     let moved=false,walked=false
+    const venueInfo=VENUES[currentVenue]||VENUES.theater
     if(Math.hypot(vel.vx,vel.vz)>.01){
       const prev={x:me.x,z:me.z}
       Object.assign(me,stepMove(prev,{x:me.x+vel.vx*dt,z:me.z+vel.vz*dt,a:me.a},me.hold))
@@ -488,7 +519,30 @@ export function world({change,moveProp,dragState,select,close,onScore}){
       Object.assign(me,stepMove(prev,{x:nx,z:nz,a:na},me.hold))
       moved=true
     }
-    if(walked)playSfx('step')
+    // Vertical jump & low-gravity floating physics (Moon & Mars)
+    const baseY=floorY(me.x,me.z)
+    let curY=Number.isFinite(me.y)?Math.max(baseY,me.y):baseY
+    const airborne=curY>baseY+.01||velY>0
+    if(venueInfo.canJump && airborne){
+      velY-=venueInfo.gravity*dt
+      curY+=velY*dt
+      if(curY<=baseY){
+        if(velY<-1.15){
+          playSfx('land')
+          spawnRing(me.x,baseY,me.z,currentVenue==='moon'?'#a8e2ff':'#f59a62',1.05,.32)
+        }
+        curY=baseY;velY=0;coyote=.14
+      }else{
+        coyote=Math.max(0,coyote-dt)
+      }
+      me.y=curY
+      moved=true
+    }else{
+      me.y=baseY
+      velY=0
+      coyote=.14
+    }
+    if(walked&&curY<=baseY+.05)playSfx('step')
     if(moved)change()
   }
   const vec=new T.Vector3()
@@ -525,8 +579,7 @@ export function world({change,moveProp,dragState,select,close,onScore}){
       reticle.material.color.set(eggKind==='thunder'?'#7df0ff':'#c48aff')
       reticle.rotation.z=t*2.5
     }
-    dust.position.y=.16*Math.sin(t*.56)
-    dust.position.x=.29*Math.sin(t*.37)
+    stg.update(t,dt)
     const entries=Array.from(actors.values())
     // Update carriers before carried players so rider coordinates stay synced.
     entries.sort((a,b)=>(a.user.carriedBy?1:0)-(b.user.carriedBy?1:0))
@@ -542,16 +595,23 @@ export function world({change,moveProp,dragState,select,close,onScore}){
       }
       actor.update(t,dt,overridePos)
       const label=(local?'Kamu':user.name)+(user.offline?' (terputus)':'')
-      if(entry.name!==label||entry.color!==user.color||entry.offline!==!!user.offline){
-        entry.name=label;entry.color=user.color;entry.offline=!!user.offline
+      const pingVal=!user.offline&&Number.isFinite(user.ping)&&user.ping>0?Math.round(user.ping):0
+      if(entry.name!==label||entry.color!==user.color||entry.offline!==!!user.offline||entry.ping!==pingVal){
+        entry.name=label;entry.color=user.color;entry.offline=!!user.offline;entry.ping=pingVal
         tag.classList.toggle('offline',!!user.offline)
         tag.replaceChildren()
         const dot=document.createElement('span')
         dot.className='dot';dot.style.background=user.offline?'#90909e':costumes[user.color%costumes.length]
         tag.append(dot,label)
+        if(pingVal>0){
+          const pEl=document.createElement('span')
+          pEl.className='ping '+(pingVal<85?'good':pingVal<170?'mid':'bad')
+          pEl.textContent=pingVal+'ms'
+          tag.append(pEl)
+        }
       }
       const hideSelf=local&&(view===1||(view===5&&tppActualDist<1.1))
-      actor.root.visible=!user.spectator&&!hideSelf&&(wing.visible||actor.root.position.x<=7.5)
+      actor.root.visible=!user.spectator&&!hideSelf&&(stg.wing.visible||actor.root.position.x<=7.5)
       if(entry.last.name!==user.name){entry.last.name=user.name;tag.dataset.name=user.name}
       for(const k of ['x','z','a','pose','hold','sitting','offline']){
         if(entry.last[k]!==user[k]){entry.last[k]=user[k];tag.dataset[k]=user[k]}
@@ -687,7 +747,8 @@ export function world({change,moveProp,dragState,select,close,onScore}){
     button.onlostpointercapture=()=>keys.delete(button.dataset.dir)
   }
   window.addEventListener('blur',()=>{keys.clear();joyX=joyZ=0;target=null})
-  return {keys,add,remove,reset,actors,syncProps,castAbility,
+  return {keys,add,remove,reset,setVenue,jump,actors,syncProps,castAbility,
+    get venue(){return currentVenue},
     aim(){return (view===0||view===2)&&aimPoint?{...aimPoint}:null},
     stop(){keys.clear();target=null;route=[]},
     choose(i){chosen=i;drag=null;target=null;route=[];canvas.style.cursor=i<0?'crosshair':'grab'},

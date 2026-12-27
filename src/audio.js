@@ -169,6 +169,14 @@ export function playSfx(name) {
     case 'view':
       tone(masterSfx, 420, 0.08, 'sine', 0.14, 0, 540)
       break
+    case 'jump':
+      tone(masterSfx, 240, 0.24, 'sine', 0.2, 0, 620)
+      noise(masterSfx, 0.14, 1400, 'bandpass', 0.12, 0, 1.8)
+      break
+    case 'land':
+      tone(masterSfx, 145, 0.11, 'triangle', 0.18, 0, 68)
+      noise(masterSfx, 0.08, 520, 'lowpass', 0.12)
+      break
     case 'gun':
       tone(masterSfx, 980, 0.13, 'sawtooth', 0.28, 0, 150)
       noise(masterSfx, 0.08, 2200, 'highpass', 0.22)

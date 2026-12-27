@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {LIMIT,MAX_STOOLS,MAX_LAPTOPS,costumes,hairs,accessories,tones,gestures,furniture,position,playerPosition,stepMove,guestName,distance,placement,seatPose,standPose,findSpawnPoint,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs} from './src/shared.js'
+import {LIMIT,MAX_STOOLS,MAX_LAPTOPS,validVenue,costumes,hairs,accessories,tones,gestures,furniture,position,playerPosition,stepMove,guestName,distance,placement,seatPose,standPose,findSpawnPoint,isTable,isStool,isLaptop,isMovableDecor,stoolIndices,laptopIndices,isDownstairs} from './src/shared.js'
 
 const validPosition = p=>[p?.x,p?.z,p?.a].every(Number.isFinite)
 const validIndex = (array,n)=>Number.isInteger(n)&&n>=0&&n<array.length
@@ -174,6 +174,10 @@ function act(room,user,m,emit){
     const min=Math.max(2,room.users.length)
     room.limit=clampLimit(m.limit,min)
     emit({type:'limit',limit:room.limit})
+  }else if(m.type==='venue' && typeof m.venue==='string'){
+    if(room.ownerId && room.ownerId!==id)return notice('Hanya pemilik ruang yang dapat mengganti lokasi teater.')
+    room.venue=validVenue(m.venue)
+    emit({type:'venue',venue:room.venue})
   }else if(m.type==='prop' && validPosition(m) && validIndex(room.props,m.index)){
     if(!isMovableDecor(m.index,room.props))return notice('Angkat benda ini untuk memindahkannya.')
     if(isStool(m.index,room.props) && sitterOn(m.index))return notice('Bangku sedang ditempati.')
@@ -189,9 +193,20 @@ export function changeRoom(current,code,id,action,m){
   if(!current && action!=='create')return {result:'missing'}
   const now=Date.now(),events=[]
   const grace=offlineGrace()
-  const room=current||{users:[],props:structuredClone(furniture),limit:clampLimit(m?.limit)}
+  const room=current||{users:[],props:structuredClone(furniture),limit:clampLimit(m?.limit),venue:validVenue(m?.venue),ownerId:id}
   room.limit=clampLimit(room.limit)
+  room.venue=validVenue(room.venue)
   const emit=(packet,target={})=>events.push({packet,...target})
+  function ensureOwner(){
+    const activeOwner=room.users.find(e=>e.user.id===room.ownerId&&!e.user.offline)
+    if(activeOwner)return
+    const next=room.users.find(e=>!e.user.offline)||room.users[0]
+    const nextId=next?.user.id||''
+    if(nextId&&nextId!==room.ownerId){
+      room.ownerId=nextId
+      emit({type:'owner',ownerId:room.ownerId})
+    }
+  }
   // Expire abandoned guests or ghosts whose reconnect grace window elapsed.
   const removed=[]
   room.users=room.users.filter(entry=>{
@@ -206,6 +221,7 @@ export function changeRoom(current,code,id,action,m){
     emit({type:'left',id:gone.id})
     emit({type:'expired'},{to:gone.id})
   }
+  if(removed.length)ensureOwner()
   if(action==='expire'){
     return {room,events,result:'ok'}
   }
@@ -225,11 +241,12 @@ export function changeRoom(current,code,id,action,m){
     const slot=priorUser?.slot??starts.findIndex((_,i)=>!users.some(p=>p.slot===i))
     const revived=!!priorUser?.offline
     const user=revived
-      ?{...priorUser,id,offline:false,hold:-1,sitting:false,seat:-1,carry:'',carriedBy:''}
-      :{id,slot,x:starts[slot],z:slot<5?0.65:2.2,a:0,pose:0,color:slot,hair:slot%hairs.length,acc:slot%accessories.length,tone:slot%tones.length,name:'Tamu '+(slot+1),hold:-1,sitting:false,seat:-1,spectator:false,offline:false,carry:'',carriedBy:''}
+      ?{...priorUser,id,offline:false,hold:-1,sitting:false,seat:-1,carry:'',carriedBy:'',ping:0}
+      :{id,slot,x:starts[slot],z:slot<5?0.65:2.2,a:0,pose:0,color:slot,hair:slot%hairs.length,acc:slot%accessories.length,tone:slot%tones.length,name:'Tamu '+(slot+1),hold:-1,sitting:false,seat:-1,spectator:false,offline:false,carry:'',carriedBy:'',ping:0}
     const token=randomUUID()
     room.users.push({user,token,seen:now})
-    emit({type:'welcome',code,user,users,props:room.props,token,limit:room.limit},{to:id})
+    if(!room.ownerId||!room.users.some(e=>e.user.id===room.ownerId&&!e.user.offline))room.ownerId=id
+    emit({type:'welcome',code,user,users,props:room.props,token,limit:room.limit,venue:room.venue,ownerId:room.ownerId},{to:id})
     emit({type:'entered',user},{except:id})
   }else if(!entry){
     return {room,events,result:'missing'}
@@ -242,10 +259,12 @@ export function changeRoom(current,code,id,action,m){
       u.offline=true
       entry.offlineAt=now
       emit({type:'state',user:u},{except:id})
+      ensureOwner()
       return {room,events,result:'offline'}
     }
     room.users.splice(room.users.indexOf(entry),1)
     emit({type:'left',id},{except:id})
+    ensureOwner()
   }else{
     entry.seen=now
     if(action==='message')act(room,entry.user,m,emit)

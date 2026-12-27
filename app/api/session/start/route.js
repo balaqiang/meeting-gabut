@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase.js'
-import { guestName } from '@/src/shared.js'
+import { guestName, validVenue } from '@/src/shared.js'
 
 // Dipanggil HANYA saat pemain masuk/mulai sesi di room.
 export async function POST(req) {
@@ -8,6 +8,7 @@ export async function POST(req) {
     const body = await req.json()
     const playerId = String(body?.playerId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
     const roomCode = String(body?.roomCode || '').replace(/[^A-Z0-9]/g, '').slice(0, 6)
+    const venue = validVenue(body?.venue)
     const name = guestName(body?.name) || 'Tamu'
     if (!playerId || !roomCode) {
       return NextResponse.json({ error: 'playerId dan roomCode wajib diisi.' }, { status: 400 })
@@ -53,11 +54,20 @@ export async function POST(req) {
       return NextResponse.json({ supabaseEnabled: true, error: 'Gagal menyimpan akun.' }, { status: 500 })
     }
 
-    const { data: session } = await supabase
+    let { data: session, error: sessErr } = await supabase
       .from('sessions')
-      .insert({ player_id: playerId, room_code: roomCode, started_at: now })
+      .insert({ player_id: playerId, room_code: roomCode, venue, started_at: now })
       .select('id')
       .single()
+
+    if (sessErr && /venue/i.test(sessErr.message || '')) {
+      const retry = await supabase
+        .from('sessions')
+        .insert({ player_id: playerId, room_code: roomCode, started_at: now })
+        .select('id')
+        .single()
+      session = retry.data
+    }
 
     return NextResponse.json({
       supabaseEnabled: true,

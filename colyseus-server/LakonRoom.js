@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { Room } from 'colyseus'
 import { changeRoom } from '../room-actions.js'
-import { LIMIT, EASTER_EGGS, easterEgg, floorY, playerPosition, position, isMovableDecor, isStool } from '../src/shared.js'
+import { LIMIT, EASTER_EGGS, easterEgg, clampPlayerY, validVenue, playerPosition, position, isMovableDecor, isStool } from '../src/shared.js'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const newCode = () => Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('')
@@ -23,6 +23,9 @@ export class LakonRoom extends Room {
     this.cooldowns = new Map()
     this.ghostTimers = new Set()
     this.initialLimit = Number.isInteger(options.limit) ? options.limit : LIMIT
+    this.initialVenue = validVenue(options.venue)
+    this.lastPingBroadcast = 0
+    this.pingsDirty = false
 
     // 15-20Hz compact binary position packet: client sends Float32Array([x, y, z, a]) (16 bytes).
     // Server validates & broadcasts Float32Array([slot, x, y, z, a]) (20 bytes) to all other clients.
@@ -31,15 +34,16 @@ export class LakonRoom extends Room {
       const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
       if (view.byteLength < 16) return
       const dv = new DataView(view.buffer, view.byteOffset, view.byteLength)
-      const x = dv.getFloat32(0, true), z = dv.getFloat32(8, true), a = dv.getFloat32(12, true)
-      if (![x, z, a].every(Number.isFinite)) return
+      const x = dv.getFloat32(0, true), rawY = dv.getFloat32(4, true), z = dv.getFloat32(8, true), a = dv.getFloat32(12, true)
+      if (![x, rawY, z, a].every(Number.isFinite)) return
       const entry = this.roomState.users.find(e => e.user.id === client.sessionId)
       if (!entry) return
       const u = entry.user
       if (u.spectator || u.offline || u.sitting || u.carriedBy) return
       entry.seen = Date.now()
       Object.assign(u, playerPosition({ x, z, a }, u.hold))
-      const y = floorY(u.x, u.z)
+      const y = clampPlayerY(this.roomState.venue, u.x, u.z, rawY)
+      u.y = y
       const out = new ArrayBuffer(20)
       const odw = new DataView(out)
       odw.setFloat32(0, u.slot, true)
@@ -48,6 +52,27 @@ export class LakonRoom extends Room {
       odw.setFloat32(12, u.z, true)
       odw.setFloat32(16, u.a, true)
       this.broadcastBytes('mv', new Uint8Array(out), { except: client })
+    })
+
+    // Lightweight ping/pong RTT measurement & broadcast so every nameplate displays live ping.
+    this.onMessage('ping', (client, data) => {
+      const t = typeof data === 'number' ? data : data?.t
+      client.send('pong', { t })
+      if (!this.roomState) return
+      const entry = this.roomState.users.find(e => e.user.id === client.sessionId)
+      if (!entry) return
+      entry.seen = Date.now()
+      if (Number.isFinite(data?.rtt)) {
+        const rtt = Math.max(1, Math.min(9999, Math.round(data.rtt)))
+        if (entry.user.ping !== rtt) {
+          entry.user.ping = rtt
+          this.pingsDirty = true
+        }
+      }
+      const now = Date.now()
+      if (this.pingsDirty && now - this.lastPingBroadcast >= 1400) {
+        this.broadcastPings()
+      }
     })
 
     // Discrete & authoritative room messages (avatar, pose, props, carry, spawn, limit, spectate)
@@ -64,10 +89,23 @@ export class LakonRoom extends Room {
       this.applyAction(client.sessionId, 'message', m)
     })
 
-    // Periodic ghost/stale sweep every 15s
+    // Periodic ghost/stale sweep & ping sync
     this.setSimulationInterval(() => {
-      if (this.roomState) this.applyAction('', 'expire')
-    }, 15000)
+      if (!this.roomState) return
+      if (this.pingsDirty) this.broadcastPings()
+      this.applyAction('', 'expire')
+    }, 3000)
+  }
+
+  broadcastPings() {
+    if (!this.roomState) return
+    this.pingsDirty = false
+    this.lastPingBroadcast = Date.now()
+    const map = {}
+    for (const { user } of this.roomState.users) {
+      if (!user.offline && Number.isFinite(user.ping) && user.ping > 0) map[user.id] = user.ping
+    }
+    this.broadcast('pkt', { type: 'pings', map })
   }
 
   deliver(events) {
@@ -130,7 +168,8 @@ export class LakonRoom extends Room {
     const result = this.applyAction(client.sessionId, action, {
       code: this.roomId,
       token: options.token,
-      limit: this.initialLimit
+      limit: this.initialLimit,
+      venue: this.initialVenue
     })
     if (result !== 'ok') {
       const message = result === 'full' ? 'Ruang sudah penuh.' : 'Ruang tidak ditemukan.'

@@ -12,6 +12,27 @@ body{margin:0;background:#140d19;color:#fffaf4;font:600 14px Manrope,sans-serif;
 .tag.offline{opacity:.65;color:#bbb8c4;border-color:#ffffff1c}
 .tag .dot{margin:0}
 .tag.self .dot{background:var(--gold)!important}
+.ping{font-size:10.5px;font-weight:800;padding:1px 5px;border-radius:9px;background:#ffffff14;letter-spacing:.2px;margin-left:1px}
+.ping.good{color:#72f5b4;background:#26d98422}
+.ping.mid{color:#ffd678;background:#f5b93d24}
+.ping.bad{color:#ff8f92;background:#ed5c6228}
+.venuePill{font-size:11px;font-weight:800;padding:2px 7px;border-radius:8px;background:#ffda8a20;color:var(--gold);letter-spacing:.2px}
+.venuePill[data-venue="moon"]{background:#7adfff22;color:#9eeaff}
+.venuePill[data-venue="mars"]{background:#ff833828;color:#ffb47d}
+.ownerBadge{font-size:10px;font-weight:800;padding:1px 6px;border-radius:7px;background:#ffda8a26;color:var(--gold);margin-left:5px}
+.venueGrid{display:flex;flex-direction:column;gap:8px;margin:8px 0 12px}
+.venueCard{width:100%;justify-content:flex-start;align-items:flex-start;text-align:left;padding:11px 13px;border-radius:14px;background:#ffffff0c;border:1px solid transparent;gap:11px;min-height:auto}
+.venueCard .vIcon{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:#ffffff12;flex-shrink:0;color:var(--gold)}
+.venueCard[data-venue="moon"] .vIcon{color:#9eeaff;background:#7adfff1a}
+.venueCard[data-venue="mars"] .vIcon{color:#ffb47d;background:#ff833822}
+.venueCard .vInfo{display:flex;flex-direction:column;gap:2px;flex:1}
+.venueCard .vInfo strong{font-size:13.5px;line-height:1.25}
+.venueCard .vInfo small{font-size:11.5px;color:#c7bfd0;font-weight:500;line-height:1.35}
+.venueCard.selected{background:#ffda8a18;border-color:#ffda8a88;color:#fffaf4}
+.venueCard[data-venue="moon"].selected{background:#7adfff18;border-color:#7adfff88}
+.venueCard[data-venue="mars"].selected{background:#ff83381c;border-color:#ff984888}
+.venueRow{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0 8px}
+.venueRow button{min-height:36px;padding:0 6px;font-size:12px;border-radius:10px;gap:5px}
 button,input{font:inherit;color:inherit;outline-offset:3px}
 button{display:inline-flex;align-items:center;justify-content:center;gap:9px;background:transparent;border:none;cursor:pointer;border-radius:13px;font-weight:700;padding:0 15px;min-height:44px;touch-action:manipulation;transition:background .18s,transform .18s,color .18s}
 button:focus-visible,input:focus-visible{outline:2px solid var(--gold)}
@@ -124,7 +145,8 @@ nav button.on{background:#ffda8a20}
 .spawnRow button{font-size:12px;min-height:38px;color:var(--gold)}
 .member.off{opacity:.62}
 .member{padding:10px 3px}
-.member b{flex:1}
+.member b{flex:1;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.member .mMeta{display:flex;align-items:center;gap:6px;font-size:12px;color:#cfc9d6}
 .member svg{width:16px}
 .member .dot{width:13px;height:13px}
 .limitRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 2px;margin:6px 0;border-top:var(--border);border-bottom:var(--border);font-size:13px}

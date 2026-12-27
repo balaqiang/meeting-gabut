@@ -220,3 +220,36 @@ test('Disconnected guest stays pale/offline during grace period then vanishes', 
   const left = await a.read('left')
   assert.equal(left.id, b.welcome.user.id)
 })
+
+test('Room venues (moon, mars), owner switching, low-gravity Y sync, and player ping broadcast', { timeout: 8000 }, async t => {
+  const a = await connectGuest(t, '', { venue: 'moon' })
+  assert.equal(a.welcome.venue, 'moon')
+  assert.equal(a.welcome.ownerId, a.welcome.user.id)
+
+  const b = await connectGuest(t, a.welcome.code)
+  assert.equal(b.welcome.venue, 'moon')
+  await a.read('entered')
+
+  // On Moon, high jump Y (2.35) is preserved in binary mv sync!
+  a.sendMove(0.5, 2.35, 0.2, 0.4)
+  const mvMoon = await b.readMove()
+  assert.ok(Math.abs(mvMoon.y - 2.35) < 1e-3, 'Expected Moon jump Y ~2.35, got ' + mvMoon.y)
+
+  // Non-owner cannot change venue
+  b.send({ type: 'venue', venue: 'mars' })
+  const denied = await b.read('notice')
+  assert.match(denied.message, /pemilik/i)
+
+  // Owner can switch venue to Mars
+  a.send({ type: 'venue', venue: 'mars' })
+  assert.equal((await a.read('venue')).venue, 'mars')
+  assert.equal((await b.read('venue')).venue, 'mars')
+
+  // Ping / pong & broadcast pings map
+  const pongPromise = new Promise(resolve => a.room.onMessage('pong', resolve))
+  a.room.send('ping', { t: 12345, rtt: 37 })
+  const pong = await pongPromise
+  assert.equal(pong.t, 12345)
+  const pings = await b.read('pings')
+  assert.equal(pings.map[a.welcome.user.id], 37)
+})

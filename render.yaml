@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: meeting-gabut-colyseus
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: OFFLINE_GRACE_MS
+        value: "10000"
+      - key: CLOUD_REGION
+        value: singapore
+      - key: HOST
+        value: 0.0.0.0

@@ -60,7 +60,29 @@ Script [scripts/deploy-cloudrun.ps1](./scripts/deploy-cloudrun.ps1) otomatis men
 
 ---
 
-### Opsi B (Alternatif): Fly.io (Region Singapura `sin`)
+### Opsi B (Gratis Tanpa Kartu Kredit — Ping ~30–60ms): Render (`Singapore`)
+
+File [render.yaml](./render.yaml) sudah disiapkan langsung untuk **Render Free Tier** di region **Singapore**.
+
+1. Buka [Render Dashboard](https://dashboard.render.com/) dan login menggunakan akun **GitHub** (tidak perlu kartu kredit).
+2. Klik **New +** → pilih **Blueprint** (atau **Web Service**):
+   - **Jika pakai Blueprint (paling cepat):** pilih repo **`balaqiang/meeting-gabut`** → Render otomatis membaca [render.yaml](./render.yaml) (Docker, region **Singapore**, plan **Free**, health check `/health`) → klik **Apply**.
+   - **Jika pakai Web Service manual:** pilih repo **`balaqiang/meeting-gabut`** → **Language/Runtime: Docker** → **Region: Singapore** → **Instance Type: Free** → klik **Create Web Service**.
+3. Tunggu build selesai (~2 menit) hingga muncul URL:
+   ```text
+   https://meeting-gabut-colyseus.onrender.com
+   ```
+4. Verifikasi dengan membuka `https://<nama-service-anda>.onrender.com/health` (harus mengembalikan `{"ok":true,"service":"lakon-colyseus","region":"singapore"}`).
+5. Di **Vercel → Settings → Environment Variables**, ubah `NEXT_PUBLIC_COLYSEUS_URL` menjadi:
+   ```env
+   NEXT_PUBLIC_COLYSEUS_URL=wss://<nama-service-anda>.onrender.com
+   ```
+   lalu klik **Redeploy** di Vercel.
+   *(Catatan Render Free: server tidur setelah 15 menit kosong; saat pertama dibuka lagi, butuh ~30–50 detik untuk bangun, setelah bangun ping stabil ~30–60ms dan tidak tidur selama ada pemain.)*
+
+---
+
+### Opsi C (Alternatif): Fly.io (Region Singapura `sin`)
 
 File [Dockerfile](./Dockerfile) dan [fly.toml](./fly.toml) sudah disiapkan dengan `primary_region = "sin"` (Singapura) dan health check `/health`.
 

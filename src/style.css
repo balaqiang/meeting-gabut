@@ -1,5 +1,5 @@
-@font-face{font-family:Manrope;font-weight:200 800;src:url('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2')}
-@font-face{font-family:Fraunces;font-weight:100 900;src:url('@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2')}
+@import "@fontsource-variable/manrope/wght.css";
+@import "@fontsource-variable/fraunces/wght.css";
 :root{color-scheme:dark;--gold:#ffda8a;--border:1px solid #fff2de24;--pad:clamp(18px,2.4vw,42px);--bottom:max(env(safe-area-inset-bottom),26px)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:#140d19;color:#fffaf4;font:600 14px Manrope,sans-serif;user-select:none;overflow:hidden;overscroll-behavior:none}
@@ -40,6 +40,7 @@ header{top:max(23px,env(safe-area-inset-top))}
 #leave{color:#ff999a;width:45px;padding:0}
 #bgm{width:44px;padding:0;color:var(--gold)}
 #bgm.muted{color:#9d97a6;opacity:.75}
+#board{gap:7px;color:var(--gold)}
 #users{gap:8px}
 #invite{padding:0 19px}
 footer{bottom:var(--bottom);justify-content:space-between;align-items:flex-end}

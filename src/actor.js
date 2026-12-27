@@ -245,7 +245,7 @@ export function performer(scene,user,local){
   let seated=user.sitting?1:0, hitY=0, hitTilt=0, burnTimer=0, burnKind='', spinTimer=0
   function update(time,dt,overridePos=null){
     const mix=1-Math.exp(-dt*14)
-    const posMix=1-Math.exp(-dt*9.5)
+    const posMix=1-Math.exp(-dt*14)
     const off=!!user.offline
     if(burnTimer>0){
       burnTimer=Math.max(0,burnTimer-dt)
@@ -309,7 +309,8 @@ export function performer(scene,user,local){
       root.position.x+=(user.x-root.position.x)*k
       root.position.z+=(user.z-root.position.z)*k
       const extraLift=spinning?.42+.18*Math.sin(time*14):0
-      root.position.y+=(floorY(root.position.x,root.position.z)+hitY+extraLift-root.position.y)*(local?1:mix)
+      const targetY=(!local&&Number.isFinite(user.y)?user.y:floorY(root.position.x,root.position.z))+hitY+extraLift
+      root.position.y+=(targetY-root.position.y)*(local?1:posMix)
       if(spinning)root.rotation.y+=dt*18
       else root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:posMix)
     }

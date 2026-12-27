@@ -1,50 +1,104 @@
-# Lakon — pengaturan Firebase dan Vercel
+# Lakon — Panduan Setup Colyseus (Fly.io Singapura) + Supabase (Singapura) + Next.js
 
-## 1. Siapkan Firebase Realtime Database
+Aplikasi ini **tidak lagi menggunakan Firebase**. Arsitektur dibagi menjadi 2 layanan utama agar gerak 10 pemain mulus 60 FPS tanpa lag:
 
-1. Di [Firebase Console](https://console.firebase.google.com/), buat proyek khusus Lakon. Buka **Build → Realtime Database → Create Database**. Pilih **Singapore (asia-southeast1)** jika pemain di Indonesia, lalu **Locked mode**.
-2. Di tab **Rules**, tempel seluruh isi [database.rules.json](./database.rules.json), lalu pilih **Publish**. Aturan berikut menolak baca dan tulis langsung dari browser. Server menggunakan Firebase Admin. Jangan terapkan aturan ini ke database bersama aplikasi lain.
+1. **Real-time Sync (Posisi & Aksi Pemain):** **Colyseus** di **Fly.io (region `sin` / Singapura)** — mengirim koordinat `(x, y, z, a)` dalam paket biner `Float32Array` 16–20 byte pada **~18 Hz**, lalu dihaluskan di client Three.js dengan **Client-Side Interpolation (lerp 60 FPS)**.
+2. **Database Akun & Skor:** **Supabase (region Singapura / `ap-southeast-1`)** — dipanggil lewat **Next.js API Routes** (`/api/session/start` dan `/api/session/end`) **hanya saat sesi dimulai atau berakhir** (serta `/api/leaderboard` saat membuka papan skor).
 
-   ```json
-   {
-     "rules": {
-       ".read": false,
-       ".write": false,
-       "lakon": { "rooms": { ".indexOn": ["until"] } }
-     }
-   }
+---
+
+## 1. Setup Database Supabase (Region Singapura)
+
+1. Buka [Supabase Dashboard](https://supabase.com/dashboard) → klik **New Project**.
+2. Pilih **Region: Southeast Asia (Singapore — `ap-southeast-1`)**.
+3. Setelah project siap, buka menu **SQL Editor** → klik **New query**.
+4. Salin seluruh isi [supabase/schema.sql](./supabase/schema.sql), tempel ke SQL Editor, lalu klik **Run**.
+   - Ini membuat tabel `players` dan `sessions` lengkap dengan indeks dan Row Level Security (akses publik dikunci; hanya server Next.js via `service_role` yang baca/tulis).
+5. Buka **Project Settings → API**, lalu catat dua nilai ini:
+   - **Project URL** → untuk `SUPABASE_URL`
+   - **`service_role` secret key** → untuk `SUPABASE_SERVICE_ROLE_KEY` *(jangan pernah taruh di variabel `NEXT_PUBLIC_*` atau commit ke Git!)*.
+
+---
+
+## 2. Deploy Server Real-time Colyseus ke Fly.io (Region Singapura `sin`)
+
+File [Dockerfile](./Dockerfile) dan [fly.toml](./fly.toml) sudah disiapkan dengan `primary_region = "sin"` (Singapura) dan health check `/health`.
+
+1. Install Fly CLI (`flyctl`):
+   - **Windows (PowerShell):**
+     ```powershell
+     powershell -Command "iwr https://fly.io/install.ps1 -useb | iex"
+     ```
+   - **macOS / Linux:**
+     ```bash
+     curl -L https://fly.io/install.sh | sh
+     ```
+2. Login ke akun Fly.io:
+   ```bash
+   fly auth login
+   ```
+3. (Opsional) Ubah nama `app = "lakon-colyseus-sg"` di [fly.toml](./fly.toml) jika nama tersebut sudah dipakai orang lain (harus unik global di Fly.io).
+4. Buat aplikasi di region Singapura (`sin`) dan deploy:
+   ```bash
+   fly apps create <nama-app-unik-anda>
+   fly deploy --region sin
+   ```
+   *(Pastikan field `app` di [fly.toml](./fly.toml) sama dengan `<nama-app-unik-anda>`.)*
+5. Verifikasi server hidup dengan membuka:
+   ```text
+   https://<nama-app-unik-anda>.fly.dev/health
+   ```
+   Harus mengembalikan JSON `{"ok":true,"service":"lakon-colyseus","region":"sin"}`.
+6. Alamat WebSocket Colyseus produksi Anda adalah:
+   ```text
+   wss://<nama-app-unik-anda>.fly.dev
    ```
 
-3. Salin URL HTTPS dari tab **Data**. Gunakan URL persis yang ditampilkan, tanpa akhiran `.json`. Server otomatis membuat data di `lakon/rooms/{kode}`. Tidak perlu membuat tabel, mengaktifkan Authentication, atau memasukkan Firebase Web SDK.
-4. Di **Project settings → Service accounts → Firebase Admin SDK**, pilih **Generate new private key**. Simpan JSON di luar folder proyek. Perlakukan seperti kata sandi. [Panduan Firebase Admin](https://firebase.google.com/docs/database/admin/start)
+---
 
-## 2. Simpan empat variabel
+## 3. Setup Frontend & API Next.js (Lokal & Vercel)
 
-Di Vercel, buka **Project → Settings → Environment Variables**. Tambahkan empat nilai berikut untuk **Production**. Untuk **Preview**, gunakan database uji terpisah.
+### A. Menjalankan secara lokal
 
-| Nama | Sumber |
+1. Salin [.env.example](./.env.example) menjadi `.env.local` (atau bersihkan variabel `FIREBASE_*` lama dari `.env.local` Anda):
+   ```env
+   NEXT_PUBLIC_COLYSEUS_URL=ws://localhost:2567
+   SUPABASE_URL=https://<project-ref>.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=<service-role-key-anda>
+   COLYSEUS_PORT=2567
+   OFFLINE_GRACE_MS=10000
+   ```
+   *(Jika `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` belum diisi saat uji lokal, game tetap berjalan normal tanpa error dan skor berjalan lokal.)*
+2. Install dependensi & jalankan keduanya sekaligus (Colyseus di port `2567` + Next.js di port `3000`):
+   ```bash
+   npm install
+   npm run dev
+   ```
+3. Buka [http://localhost:3000](http://localhost:3000).
+
+### B. Deploy Next.js ke Vercel
+
+1. Impor repositori GitHub ini di [Vercel](https://vercel.com/) (framework **Next.js** otomatis terdeteksi).
+2. Di **Project → Settings → Environment Variables**, tambahkan **3 variabel** berikut:
+
+| Nama Variabel | Nilai |
 | --- | --- |
-| `FIREBASE_PROJECT_ID` | `project_id` dari JSON |
-| `FIREBASE_DATABASE_URL` | URL Realtime Database dari tab Data |
-| `FIREBASE_CLIENT_EMAIL` | `client_email` dari JSON |
-| `FIREBASE_PRIVATE_KEY` | Seluruh `private_key` dari JSON termasuk BEGIN dan END, tanpa tanda kutip JSON |
+| `NEXT_PUBLIC_COLYSEUS_URL` | `wss://<nama-app-unik-anda>.fly.dev` |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | `service_role` key dari Supabase |
 
-Kunci dapat memakai baris baru asli atau teks literal `\n`. Server otomatis mengubah `\n` menjadi baris baru. Jangan simpan kunci dalam kode, Git, `vercel.json`, atau variabel publik. Jangan set `FIREBASE_DATABASE_EMULATOR_HOST` di Vercel.
+3. Hapus semua variabel `FIREBASE_*` lama di Vercel jika masih ada.
+4. Klik **Deploy / Redeploy**.
 
-## 3. Unggah ke Vercel
+---
 
-Ekstrak ZIP. Impor folder yang berisi `package.json` dan `vercel.json` melalui repositori Git di Vercel, atau jalankan `npx vercel` dari folder ini. Pilih preset **Other** dan Node.js **24.x**. [vercel.json](./vercel.json) sudah menetapkan `npm ci`, `npm run build`, folder `dist`, serta Fluid Compute. Sertakan semua berkas sumber termasuk folder `api`. Mengunggah hanya `dist` akan menghilangkan server ruang.
+## 4. Pembersihan File Firebase Lama (Opsional di Komputer Lokal)
 
-Setelah variabel disimpan, pilih **Redeploy** atau jalankan `npx vercel --prod`. Buka alamat HTTPS proyek. Salin tautan lewat **Undang** dan uji di browser lain. Cek apakah kedua pemain melihat gerakan dan meja yang sama. Browser terhubung ke `/api/room` di domain yang sama. [WebSocket Vercel](https://vercel.com/docs/functions/websockets) dibatasi durasi fungsi. Aplikasi otomatis menyambung ulang dan memuat posisi properti. Barang yang dipegang dan kursi dilepas saat terputus.
+File kode Firebase sudah dihapus dari repositori. Di komputer lokal Anda, silakan hapus manual file JSON service account lama (`meeting-gabut-firebase-adminsdk-*.json`) agar folder bersih.
 
-## Menjalankan secara lokal
+---
 
-Gunakan Node.js 24 dan jalankan `npm ci` lalu `npm run dev` dari folder proyek. Buka [localhost:3000](http://localhost:3000/). Tanpa variabel Firebase, ruang tersimpan di memori selama server berjalan. Maksimal sepuluh tamu termasuk penonton (batas per ruang bisa diatur `2–10`, dan `MAX_ROOMS` opsional untuk membatasi jumlah ruang lokal). Ruang kedaluwarsa sekitar sepuluh menit setelah ditinggal.
+## 5. Pengujian
 
-Untuk Firebase lokal, salin [.env.example](./.env.example) menjadi `.env.local` di samping `package.json`. Isi empat nilai lalu jalankan ulang `npm run dev`. Tulis nilai kunci satu baris dengan `\n` di antara baris. File ini dibaca otomatis oleh `npm start`. Jangan unggah file tersebut.
-
-## Pengujian
-
-- `npm test` menguji aturan ruang dan sinkronisasi lokal.
-- Jalankan `node tests/browser.js`, `node tests/furniture.js`, dan `node tests/interface.js` saat server aktif di port 3000. Uji memakai Chrome yang terpasang.
-- Dengan Java 21 dan Firebase CLI, jalankan `firebase emulators:exec --only database --project demo-lakon "node tests/firebase.js"` untuk menguji dua endpoint dan aturan database tanpa menyentuh data produksi.
+- `npm test` — menjalankan pengujian server Colyseus (paket biner `Float32Array`, batas 10 pemain & limit dinamis, lantai bawah, spawn bangku/laptop, gendong pemain, Easter egg, dan ghost disconnect).
+- `npm run build` — memverifikasi build produksi Next.js.

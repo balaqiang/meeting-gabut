@@ -6,7 +6,7 @@ import {mesh,flat,box,group,ball,tube,glow} from './shapes.js'
 import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes,isTable,isStool,isLaptop,isMovableDecor,laptopIndices,easterEgg} from './shared.js'
 import {playSfx} from './audio.js'
 
-export function world({change,moveProp,dragState,select,close}){
+export function world({change,moveProp,dragState,select,close,onScore}){
   const canvas=document.querySelector('#stage')
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(36,1,.1,80)
   const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
@@ -176,6 +176,7 @@ export function world({change,moveProp,dragState,select,close}){
         const d=Math.hypot(user.x-ex,user.z-ez)
         if(d<3.0){
           actor.burn('thunder',2.5)
+          if(id===me?.id)onScore?.('hit',10)
           if(local){
             const nx=d>.05?(user.x-ex)/d:sx,nz=d>.05?(user.z-ez)/d:sz
             const str=8.5*(1-d/3.4)
@@ -204,6 +205,7 @@ export function world({change,moveProp,dragState,select,close}){
       const d=Math.hypot(user.x-fx.x,user.z-fx.z)
       if(d<3.5){
         actor.burn('fireball',2.5)
+        if(fx.id===me?.id)onScore?.('hit',10)
         if(local){
           const nx=d>.05?(user.x-fx.x)/d:Math.sin(me.a),nz=d>.05?(user.z-fx.z)/d:Math.cos(me.a)
           const str=11.5*(1-d/3.8)
@@ -230,6 +232,7 @@ export function world({change,moveProp,dragState,select,close}){
           if(user.id===fx.id||user.spectator||user.offline)continue
           if(segDist(px,pz,fx.x,fx.z,user.x,user.z)<.9){
             actor.kick(.6,-.68)
+            if(fx.id===me?.id)onScore?.('hit',10)
             spawnRing(user.x,floorY(user.x,user.z)+.9,user.z,'#ffe278',1.25,.28)
             if(local){
               const l=Math.hypot(fx.vx,fx.vz)||1
@@ -282,6 +285,7 @@ export function world({change,moveProp,dragState,select,close}){
             actor.spin(1.2)
             if(!fx.hit.has(user.id)){
               fx.hit.add(user.id)
+              if(fx.id===me?.id)onScore?.('hit',10)
               playSfx('hit')
             }
             if(local&&!me.sitting&&!me.carriedBy){
@@ -488,8 +492,9 @@ export function world({change,moveProp,dragState,select,close}){
     if(moved)change()
   }
   const vec=new T.Vector3()
+  let rafId=0
   function draw(now){
-    requestAnimationFrame(draw)
+    rafId=requestAnimationFrame(draw)
     const delta=(now-last)/1000
     if(delta<1/fps-.001)return
     const dt=Math.min(.085,delta)
@@ -711,6 +716,11 @@ export function world({change,moveProp,dragState,select,close}){
       placeCamera()
       camera.updateProjectionMatrix()
     },
-    get props(){return props}
+    get props(){return props},
+    dispose(){
+      cancelAnimationFrame(rafId)
+      window.removeEventListener('resize',resize)
+      renderer.dispose()
+    }
   }
 }

@@ -5,7 +5,7 @@ import {performer,angleDelta} from './actor.js'
 import {mesh,flat,box,group} from './shapes.js'
 import {clamp,position,playerPosition,stepMove,floorY,LOWER_Y,isDownstairs,furniture,placement,costumes} from './shared.js'
 
-export function world({change,moveProp,select,close}){
+export function world({change,moveProp,dragState,select,close}){
   const canvas=document.querySelector('#stage')
   const scene=new T.Scene(), camera=new T.PerspectiveCamera(36,1,.1,80)
   const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
@@ -27,12 +27,22 @@ export function world({change,moveProp,select,close}){
   }
   const fill=flat('#62ffb5',{depthTest:false,transparent:true,opacity:.14})
   box(guide,fill,0,0,0,1,.01,1).renderOrder=9
-  function furnitureFrame(){
+  function furnitureFrame(dt){
+    const propMix=1-Math.exp(-dt*16)
     models.forEach((model,i)=>{
       const prop=props[i]
-      model.position.set(prop.x,i===5&&prop.onTable?1.124:0,prop.z)
-      model.rotation.y=prop.a
+      const ty=i===5&&prop.onTable?1.124:0
+      if((drag&&chosen===i)||!propInit){
+        model.position.set(prop.x,ty,prop.z)
+        model.rotation.y=prop.a
+      }else{
+        model.position.x+=(prop.x-model.position.x)*propMix
+        model.position.y=ty
+        model.position.z+=(prop.z-model.position.z)*propMix
+        model.rotation.y+=angleDelta(model.rotation.y,prop.a)*propMix
+      }
     })
+    propInit=true
     guide.visible=false
     for(const {user,actor,local} of actors.values()){
       const i=user.hold
@@ -65,8 +75,8 @@ export function world({change,moveProp,select,close}){
   marker.rotation.x=-Math.PI/2
   const cursor=mesh(scene,new T.RingGeometry(.132,.165,32),flat('#ffe9ab'),0,.03,0)
   cursor.rotation.x=-Math.PI/2
-  let me,target,route=[],chosen=-1,view=0,drag,joyX=0,joyZ=0,props=structuredClone(furniture)
-  let last=performance.now(),fps=60,frames=0,elapsed=0,pixelRatio=Math.min(devicePixelRatio,1.65)
+  let me,target,route=[],chosen=-1,view=0,drag,joyX=0,joyZ=0,props=structuredClone(furniture),propInit=false
+  let last=performance.now(),fps=60,frames=0,elapsed=0,pixelRatio=Math.min(devicePixelRatio,1.5),viewW=innerWidth,viewH=innerHeight
   const isSpectatorView=v=>v===3||v===4
   function planRoute(dest){
     if(!me)return
@@ -86,7 +96,7 @@ export function world({change,moveProp,select,close}){
     const tag=document.createElement('div')
     tag.className='tag'+(local?' self':'')
     document.querySelector('#labels').append(tag)
-    actors.set(user.id,{actor,tag,user,local})
+    actors.set(user.id,{actor,tag,user,local,last:{},sx:NaN,sy:NaN,hidden:null})
   }
   function remove(id){
     const entry=actors.get(id)
@@ -97,15 +107,15 @@ export function world({change,moveProp,select,close}){
   }
   function reset(user,others,items){
     for(const id of actors.keys())remove(id)
-    target=drag=null;route=[];chosen=-1;props=items
+    target=drag=null;route=[];chosen=-1;props=items;propInit=false
     add(user,true)
     others.forEach(u=>add(u))
   }
   function resize(){
-    const w=innerWidth,h=innerHeight
-    camera.aspect=w/h
+    viewW=innerWidth;viewH=innerHeight
+    camera.aspect=viewW/viewH
     renderer.setPixelRatio(pixelRatio)
-    renderer.setSize(w,h,false)
+    renderer.setSize(viewW,viewH,false)
   }
   resize()
   window.addEventListener('resize',resize)
@@ -227,8 +237,8 @@ export function world({change,moveProp,select,close}){
     last=now
     if(delta<.5){
       elapsed+=delta;frames++
-      if(elapsed>3){
-        if(frames/elapsed<29 && pixelRatio>.86){pixelRatio=Math.max(.85,pixelRatio*.78);resize()}
+      if(elapsed>1.8){
+        if(frames/elapsed<38 && pixelRatio>.82){pixelRatio=Math.max(.8,pixelRatio*.82);resize()}
         elapsed=frames=0
       }
     }
@@ -258,27 +268,37 @@ export function world({change,moveProp,select,close}){
       }
       const hideSelf=local&&(view===1||(view===5&&tppActualDist<1.1))
       actor.root.visible=!user.spectator&&!hideSelf&&(wing.visible||user.x<=7.5)
-      if(tag.dataset.name!==user.name)tag.dataset.name=user.name
-      for(const k of ['x','z','a','pose','hold','sitting'])if(tag.dataset[k]!==String(user[k]))tag.dataset[k]=user[k]
+      if(entry.last.name!==user.name){entry.last.name=user.name;tag.dataset.name=user.name}
+      for(const k of ['x','z','a','pose','hold','sitting']){
+        if(entry.last[k]!==user[k]){entry.last[k]=user[k];tag.dataset[k]=user[k]}
+      }
 
       vec.copy(actor.root.position)
       vec.y=actor.root.position.y+(user.sitting?2.89:2.66)+(user.hair===1?.22:0)
       if(view===2)vec.z-=.55
       vec.project(camera)
-      tag.hidden=!actor.root.visible||vec.z>1||vec.z< -1
-      const sx=(vec.x+1)*innerWidth/2,sy=(1-vec.y)*innerHeight/2
-      tag.style.transform='translate(-50%,-100%) translate('+Math.round(sx)+'px,'+Math.round(sy)+'px)'
+      const hidden=!actor.root.visible||vec.z>1||vec.z< -1
+      if(entry.hidden!==hidden){entry.hidden=hidden;tag.hidden=hidden}
+      if(!hidden){
+        const rx=Math.round((vec.x+1)*viewW/2),ry=Math.round((1-vec.y)*viewH/2)
+        if(entry.sx!==rx||entry.sy!==ry){
+          entry.sx=rx;entry.sy=ry
+          tag.style.transform='translate(-50%,-100%) translate('+rx+'px,'+ry+'px)'
+        }
+      }
     }
-    furnitureFrame()
+    furnitureFrame(dt)
     renderer.render(scene,camera)
   }
   requestAnimationFrame(draw)
   const ray=new T.Raycaster(),upperPlane=new T.Plane(new T.Vector3(0,1,0),0),lowerPlane=new T.Plane(new T.Vector3(0,1,0),-LOWER_Y)
+  const ndc=new T.Vector2(),hitUp=new T.Vector3(),hitLow=new T.Vector3()
   function point(e,allowLower=false){
-    ray.setFromCamera(new T.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2),camera)
-    const up=ray.ray.intersectPlane(upperPlane,new T.Vector3())
+    ndc.set(e.clientX/viewW*2-1,1-e.clientY/viewH*2)
+    ray.setFromCamera(ndc,camera)
+    const up=ray.ray.intersectPlane(upperPlane,hitUp)
     if(!allowLower)return up
-    const low=ray.ray.intersectPlane(lowerPlane,new T.Vector3())
+    const low=ray.ray.intersectPlane(lowerPlane,hitLow)
     const upValid=up&&Math.abs(up.x)<13.6&&up.z>=-4.5&&up.z<=4.35
     const lowValid=low&&Math.abs(low.x)<=8.6&&low.z>=4.4&&low.z<=11.8
     if(upValid&&lowValid)return up.distanceTo(camera.position)<low.distanceTo(camera.position)?up:low
@@ -296,11 +316,13 @@ export function world({change,moveProp,select,close}){
     if(!p)return
     canvas.setPointerCapture(e.pointerId)
     if(chosen!==-1){
-      const hits=ray.intersectObjects(models,true).filter(h=>!h.object.material.transparent)
-      const i=hits.length?models.findIndex(m=>m.getObjectById(hits[0].object.id)!==undefined):-1
-      if(i>=0&&i<4&&i!==chosen)select(i)
+      const hits=ray.intersectObjects(models.slice(0,4),true).filter(h=>!h.object.material.transparent)
+      const i=hits.length?models.slice(0,4).findIndex(m=>m.getObjectById(hits[0].object.id)!==undefined):-1
+      if(i>=0&&i!==chosen)select(i)
       const prop=props[chosen]
       drag={id:e.pointerId,x:i>=0?prop.x-p.x:0,z:i>=0?prop.z-p.z:0}
+      canvas.style.cursor='grabbing'
+      dragState?.(chosen,true)
       relocate(e)
     }else if(!me.sitting){
       planRoute(p)
@@ -315,7 +337,11 @@ export function world({change,moveProp,select,close}){
   function relocate(e){
     if(!drag||drag.id!==e.pointerId||chosen===-1)return
     const p=point(e)
-    if(p)moveProp(chosen,position({x:p.x+drag.x,z:p.z+drag.z,a:props[chosen].a}))
+    if(p){
+      const next=position({x:p.x+drag.x,z:p.z+drag.z,a:props[chosen].a})
+      models[chosen].position.set(next.x,0,next.z)
+      moveProp(chosen,next,true)
+    }
   }
   canvas.onpointermove=e=>{
     if(look&&look.id===e.pointerId&&!me.sitting){
@@ -326,7 +352,16 @@ export function world({change,moveProp,select,close}){
       change()
     }else relocate(e)
   }
-  canvas.onlostpointercapture=()=>{drag=look=null}
+  function endPointer(){
+    if(drag){
+      drag=null
+      canvas.style.cursor=chosen<0?'crosshair':'grab'
+      dragState?.(chosen,false)
+    }
+    look=null
+  }
+  canvas.onpointerup=endPointer
+  canvas.onlostpointercapture=endPointer
   const stick=document.querySelector('#stick')
   function joystick(e){
     if(!stick.hasPointerCapture(e.pointerId))return

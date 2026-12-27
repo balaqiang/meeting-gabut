@@ -424,3 +424,30 @@ test('Room player limit can be configured between 2 and 10 and enforced live',{t
   const third=await c.join(first.code)
   assert.equal(third.limit,10)
 })
+
+test('Ten concurrent players move smoothly and live prop drag commits cleanly',{timeout:8000},async t=>{
+  const guests=[]
+  const first=await client(t)
+  const room=await first.join()
+  guests.push(first)
+  for(let i=1;i<10;i++){
+    const g=await client(t)
+    await g.join(room.code)
+    guests.push(g)
+  }
+  const start=performance.now()
+  for(let step=0;step<5;step++){
+    for(let i=0;i<guests.length;i++){
+      guests[i].send({type:'state',x:-4+i*.8+step*.05,z:-1+step*.1,a:step*.2})
+    }
+  }
+  guests[0].send({type:'prop',index:0,x:1.5,z:0.5,a:0,live:true})
+  guests[0].send({type:'prop',index:0,x:2.25,z:0.75,a:0})
+  const observer=await client(t)
+  guests[9].ws.close()
+  await new Promise(r=>setTimeout(r,80))
+  const joined=await observer.join(room.code)
+  assert.equal(joined.props[0].x,2.25)
+  assert.equal(joined.props[0].z,0.75)
+  assert.ok(performance.now()-start<3000)
+})

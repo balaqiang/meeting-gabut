@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
-import {ball,box,tube,group,shadow,mesh,flat,paint,texture} from './shapes.js'
+import {ball,box,tube,group,shadow,mesh,flat,paint,texture,batch} from './shapes.js'
 import {costumes,floorY} from './shared.js'
 
 const skin=['#ffb781','#b86c49','#f3ab78']
@@ -44,11 +44,12 @@ export function performer(scene,user,local){
   box(spine,shirt,0,.065,0,.646,.145,.454,.07)
   tube(spine,face,0,.708,0,.14,.15,.17)
   tube(spine,shirt,0,.68,0,.2,.22,.085)
-  ball(head,face,0,0,0,.476,.46,.432)
+  const headStatic=group(head)
+  ball(headStatic,face,0,0,0,.476,.46,.432)
   const eyes=[]
   for(const s of [-1,1]){
-    ball(head,face,s*.451,-.034,0,.092,.114,.087)
-    ball(head,'#d47a63',s*.486,-.033,.054,.044,.062,.037)
+    ball(headStatic,face,s*.451,-.034,0,.092,.114,.087)
+    ball(headStatic,'#d47a63',s*.486,-.033,.054,.044,.062,.037)
     const eye=group(head,s*.171,-.03,.397)
     eye.rotation.y=s*.34
     eyes.push(eye)
@@ -56,13 +57,14 @@ export function performer(scene,user,local){
     ball(eye,pale,-.011,.028,.023,.012)
     const brow=ball(eye,shoes,0,.111,-.009,.064,.017,.021)
     brow.rotation.z=-s*.1
-    const cheek=ball(head,'#f58569',s*.267,-.117,.336,.072,.033,.014)
+    const cheek=ball(headStatic,'#f58569',s*.267,-.117,.336,.072,.033,.014)
     cheek.rotation.y=s*.61
   }
-  ball(head,face,0,-.09,.43,.037,.033,.035)
-  const mouth=mesh(head,smile,shoes,0,-.128,.394)
+  ball(headStatic,face,0,-.09,.43,.037,.033,.035)
+  const mouth=mesh(headStatic,smile,shoes,0,-.128,.394)
   mouth.rotation.z=Math.PI*1.13
   mouth.rotation.x=-.42
+  batch(headStatic)
   const styles=[group(head),group(head),group(head)]
   for(const [i,style] of styles.entries()){
     const hair=['#42232a','#221a29','#863937'][i]
@@ -82,46 +84,62 @@ export function performer(scene,user,local){
       box(style,hair,0,.319,.297,.802,.331,.267,.132)
       for(const s of [-1,1])ball(style,hair,s*.45,-.047,-.033,.103,.417,.266)
     }
+    batch(style)
   }
+  const batchedGroups=[headStatic,...styles]
   const limbs=[-1,1].map(s=>{
     const thigh=group(hips,s*.177,0,0)
     const shin=group(thigh,0,-.36,0)
     const foot=group(shin,0,-.35,0)
     tube(thigh,dark,0,-.178,0,.146,.123,.37)
-    ball(shin,dark,0,0,0,.124)
-    tube(shin,dark,0,-.152,0,.123,.115,.305)
-    tube(shin,pale,0,-.305,0,.105,.103,.117)
+    const shinMesh=group(shin)
+    ball(shinMesh,dark,0,0,0,.124)
+    tube(shinMesh,dark,0,-.152,0,.123,.115,.305)
+    tube(shinMesh,pale,0,-.305,0,.105,.103,.117)
+    batch(shinMesh)
     box(foot,shoes,0,-.017,.049,.278,.189,.42,.088)
     box(foot,pale,0,-.104,.052,.288,.08,.428,.037)
     box(foot,pale,0,.056,.115,.16,.026,.075,.012)
+    batch(foot)
     const arm=group(spine,s*.338,.544,0)
     const forearm=group(arm,0,-.305,0)
     arm.name='shoulder'+s
     forearm.name='elbow'+s
     thigh.name='hip'+s
     shin.name='knee'+s
-    ball(arm,shirt,0,0,0,.126)
-    tube(arm,shirt,0,-.145,0,.127,.118,.309)
+    const armMesh=group(arm)
+    ball(armMesh,shirt,0,0,0,.126)
+    tube(armMesh,shirt,0,-.145,0,.127,.118,.309)
+    batch(armMesh)
     ball(forearm,shirt,0,0,0,.119)
     tube(forearm,shirt,0,-.123,0,.119,.102,.25)
     tube(forearm,pale,0,-.247,0,.104,.098,.071)
     ball(forearm,face,0,-.33,0,.1,.125,.103)
     ball(forearm,face,-s*.063,-.303,.063,.051,.065,.057)
+    batch(forearm)
+    batchedGroups.push(shinMesh,foot,armMesh,forearm)
     return {s,thigh,shin,foot,arm,forearm}
   })
-  let cycle=0, gait=0, lastX=user.x,lastZ=user.z
+  let cycle=0, gait=0, lastX=user.x,lastZ=user.z, lastColor=-1, lastHair=-1
   let seated=user.sitting?1:0
   function update(time,dt){
     const mix=1-Math.exp(-dt*14)
-    shirt.color.set(costumes[user.color])
-    torso.material=fabrics[user.color]
-    face.color.set(skin[user.hair])
-    styles.forEach((o,i)=>o.visible=i===user.hair)
-    const k=local?1:mix
+    const posMix=1-Math.exp(-dt*9.5)
+    if(lastColor!==user.color){
+      lastColor=user.color
+      shirt.color.set(costumes[user.color])
+      torso.material=fabrics[user.color]
+    }
+    if(lastHair!==user.hair){
+      lastHair=user.hair
+      face.color.set(skin[user.hair])
+      styles.forEach((o,i)=>o.visible=i===user.hair)
+    }
+    const k=local?1:posMix
     root.position.x+=(user.x-root.position.x)*k
     root.position.z+=(user.z-root.position.z)*k
-    root.position.y+=(floorY(root.position.x,root.position.z)-root.position.y)*k
-    root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:mix)
+    root.position.y+=(floorY(root.position.x,root.position.z)-root.position.y)*(local?1:mix)
+    root.rotation.y+=angleDelta(root.rotation.y,user.a)*(local?1:posMix)
     const travel=Math.hypot(root.position.x-lastX,root.position.z-lastZ)
     lastX=root.position.x;lastZ=root.position.z
     seated+=((user.sitting?1:0)-seated)*mix
@@ -172,6 +190,7 @@ export function performer(scene,user,local){
   }
   return {root,update,dispose(){
     root.removeFromParent()
+    for(const grp of batchedGroups)grp.traverse(o=>{if(o.isMesh)o.geometry.dispose()})
     for(const mat of [shirt,face,shade.material])mat.dispose()
     ring?.material.dispose()
     pointer?.geometry.dispose()

@@ -18,26 +18,58 @@ function notify(text){
   $('#toast').classList.add('show')
   toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3300)
 }
-const changedProps=new Map()
-const sim=world({change(){dirty=true},moveProp,select,close(){
-  if(active==='move')return false
-  const closed=!!active
-  hide()
-  return closed
-}})
-function moveProp(i,p){
+const changedProps=new Map(),propGuard=new Map()
+let draggingProp=-1,lastMoveSent=0
+const round3=n=>Math.round(n*1000)/1000
+const sim=world({
+  change(){dirty=true},
+  moveProp,
+  dragState(index,activeDrag){
+    if(activeDrag){
+      draggingProp=index
+    }else{
+      if(draggingProp>=0){
+        const i=draggingProp
+        draggingProp=-1
+        propGuard.set(i,Date.now()+650)
+        const p=sim.props[i]
+        changedProps.set(i,{x:round3(p.x),z:round3(p.z),a:round3(p.a),live:false})
+        flush()
+      }
+    }
+  },
+  select,
+  close(){
+    if(active==='move')return false
+    const closed=!!active
+    hide()
+    return closed
+  }
+})
+function moveProp(i,p,live=false){
   if(i>=4)return
-  if(i===1&&Array.from(sim.actors.values()).some(e=>e.user.sitting))return notify('Bangku sedang ditempati.')
-  Object.assign(sim.props[i],p)
-  changedProps.set(i,p)
+  if(i===1){
+    for(const e of sim.actors.values())if(e.user.sitting)return notify('Bangku sedang ditempati.')
+  }
+  const clean={x:round3(p.x),z:round3(p.z),a:round3(p.a)}
+  Object.assign(sim.props[i],clean)
+  propGuard.set(i,Date.now()+650)
+  changedProps.set(i,{...clean,live})
 }
 function flush(){
   if(!connected||!me)return
-  if(dirty){send({type:'state',...me});dirty=false}
-  for(const [index,p] of changedProps)send({type:'prop',index,...p})
+  if(dirty){
+    send({type:'state',x:round3(me.x),z:round3(me.z),a:round3(me.a),pose:me.pose,color:me.color,hair:me.hair,name:me.name})
+    dirty=false;lastMoveSent=Date.now()
+  }
+  for(const [index,p] of changedProps){
+    const msg={type:'prop',index,x:p.x,z:p.z,a:p.a}
+    if(p.live)msg.live=true
+    send(msg)
+  }
   changedProps.clear()
 }
-setInterval(flush,75)
+setInterval(flush,100)
 let token,delay=800
 function connect(code=''){
   clearTimeout(retry)
@@ -115,7 +147,10 @@ function connect(code=''){
         if(active==='rooms')controls.rooms()
         notify('Batas pemain ruang diubah menjadi '+roomLimit)
         break
-      case 'prop': if(!changedProps.has(m.index))Object.assign(sim.props[m.index],m.prop);break
+      case 'prop':
+        if(draggingProp===m.index||changedProps.has(m.index)||Date.now()<(propGuard.get(m.index)||0))break
+        Object.assign(sim.props[m.index],m.prop)
+        break
       case 'notice': notify(m.message);break
       case 'error':
         if(!modal.open||!$('#error'))joinDialog()
@@ -239,7 +274,7 @@ function select(i){
   if(camera===1||camera===5)setView(0)
   show('move',furniture[i].name,'<p>Geser atau ketuk lantai untuk memindahkan.</p><div class="row"><button class="soft" id="rotate">'+icon('RotateCw')+'Putar</button><button class="gold" id="done">Selesai</button></div>')
   chosen=i;sim.choose(i)
-  $('#rotate').onclick=()=>moveProp(i,{...sim.props[i],a:sim.props[i].a+Math.PI/4})
+  $('#rotate').onclick=()=>{moveProp(i,{...sim.props[i],a:sim.props[i].a+Math.PI/4},false);flush()}
   $('#done').onclick=hide
 }
 function avatar(){

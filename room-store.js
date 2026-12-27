@@ -1,3 +1,6 @@
+import {applyState} from './room-actions.js'
+import {position} from './src/shared.js'
+
 // A room mutation returns its complete batch of events. Nothing is delivered
 // until the change commits, including when another worker wins a race.
 const ttl=600000
@@ -52,8 +55,11 @@ export async function firebaseStore(deliver,disconnect){
     options.credential=cert({projectId,clientEmail:env.FIREBASE_CLIENT_EMAIL,
       privateKey:env.FIREBASE_PRIVATE_KEY.replace(/\\n/g,'\n')})
   }
-  const app=initializeApp(options,'lakon-'+crypto.randomUUID())
-  const rooms=getDatabase(app).ref('lakon/rooms')
+  const workerId=crypto.randomUUID()
+  const app=initializeApp(options,'lakon-'+workerId)
+  const db=getDatabase(app)
+  const rooms=db.ref('lakon/rooms')
+  const liveRoot=db.ref('lakon/live')
   const channels=new Map()
   let sweepAfter=0
   // Inactive rooms expire on access, even if the function was asleep. Clean up
@@ -64,18 +70,52 @@ export async function firebaseStore(deliver,disconnect){
     const old=await rooms.orderByChild('until').endAt(Date.now()).limitToFirst(20).once('value')
     const tasks=[]
     old.forEach(item=>{
-      tasks.push(item.ref.transaction(row=>!row || row.until<=Date.now()?null:undefined,undefined,false))
+      tasks.push(item.ref.transaction(row=>!row || row.until<=Date.now()?null:undefined,undefined,false).then(res=>{
+        if(res.committed && res.snapshot.val()===null)return liveRoot.child(item.key).remove()
+      }))
     })
     await Promise.all(tasks)
   }
+  function livePayload(user,seen){
+    return {x:user.x,z:user.z,a:user.a,pose:user.pose,color:user.color,hair:user.hair,name:user.name,seen,w:workerId}
+  }
+  function mergeLive(room,channel){
+    if(!room?.users?.length || !channel?.live?.size)return
+    for(const entry of room.users){
+      const snap=channel.live.get(entry.user.id)
+      if(!snap)continue
+      if(snap.seen>entry.seen)entry.seen=snap.seen
+      if(!entry.user.sitting && !entry.user.spectator && snap.seen>(entry.liveSeen||0)){
+        applyState(entry.user,snap)
+        entry.liveSeen=snap.seen
+      }
+    }
+  }
+  const history=64
   function listen(code){
     const ref=rooms.child(code)
+    const liveRef=liveRoot.child(code)
     let resolve,reject,seen
     const ready=new Promise((yes,no)=>{resolve=yes;reject=no})
     const timeout=setTimeout(()=>reject(new Error('Firebase timeout')),15000)
+    const users=new Map(),live=new Map(),writers=new Map()
+    function syncUsers(payload){
+      if(!payload)return
+      const parsed=JSON.parse(payload)
+      const active=new Set()
+      for(const entry of parsed.users||[]){
+        const u=entry.user
+        active.add(u.id)
+        const snap=live.get(u.id)
+        if(snap && !u.sitting && !u.spectator && snap.seen>(entry.liveSeen||0))applyState(u,snap)
+        users.set(u.id,u)
+      }
+      for(const id of users.keys())if(!active.has(id))users.delete(id)
+    }
     function receive(snapshot){
       const row=snapshot.val()
       const latest=row?.serial||0
+      if(row?.payload)syncUsers(row.payload)
       if(seen===undefined){
         seen=latest
         clearTimeout(timeout)
@@ -93,17 +133,72 @@ export async function firebaseStore(deliver,disconnect){
         deliver(code,events)
       }
     }
+    function receiveLive(snapshot){
+      const key=snapshot.key,val=snapshot.val()
+      if(!key || !val)return
+      const prev=live.get(key)
+      if(prev && prev.seen>val.seen)return
+      live.set(key,val)
+      if(val.w===workerId)return
+      if(key.startsWith('p:')){
+        const index=Number(key.slice(2))
+        if(Number.isInteger(index) && index>=0 && index<4){
+          deliver(code,[{packet:{type:'prop',index,prop:{x:val.x,z:val.z,a:val.a}},except:val.by}])
+        }
+        return
+      }
+      const user=users.get(key)
+      if(!user || user.spectator)return
+      if(applyState(user,val))deliver(code,[{packet:{type:'state',user},except:key}])
+    }
+    function removeLive(snapshot){
+      live.delete(snapshot.key)
+    }
     ref.on('value',receive,error=>{
       clearTimeout(timeout)
       reject(error)
       disconnect(code)
     })
-    return {ready,count:0,stop(){
-      clearTimeout(timeout)
-      ref.off('value',receive)
-    }}
+    liveRef.on('child_added',receiveLive)
+    liveRef.on('child_changed',receiveLive)
+    liveRef.on('child_removed',removeLive)
+    function flushLive(id){
+      const writer=writers.get(id)
+      if(!writer || writer.busy || !writer.next)return
+      const payload=writer.next
+      writer.next=null
+      writer.busy=true
+      liveRef.child(id).set(payload).catch(error=>{
+        console.error('Firebase live sync:',error.code||error.name)
+      }).finally(()=>{
+        writer.busy=false
+        if(writer.next)flushLive(id)
+      })
+    }
+    return {ready,count:0,users,live,
+      queueLive(id,payload){
+        live.set(id,payload)
+        let writer=writers.get(id)
+        if(!writer){writer={busy:false,next:null};writers.set(id,writer)}
+        writer.next=payload
+        flushLive(id)
+      },
+      clearLive(id){
+        live.delete(id)
+        const writer=writers.get(id)
+        if(writer)writer.next=null
+        writers.delete(id)
+        liveRef.child(id).remove().catch(()=>{})
+      },
+      stop(){
+        clearTimeout(timeout)
+        ref.off('value',receive)
+        liveRef.off('child_added',receiveLive)
+        liveRef.off('child_changed',receiveLive)
+        liveRef.off('child_removed',removeLive)
+      }
+    }
   }
-  const history=12
   return {
     async watch(code){
       if(!channels.has(code))channels.set(code,listen(code))
@@ -118,15 +213,54 @@ export async function firebaseStore(deliver,disconnect){
         channels.delete(code)
       }
     },
+    move(code,id,m){
+      const channel=channels.get(code)
+      if(!channel)return false
+      const user=channel.users.get(id)
+      if(!user)return false
+      if(!applyState(user,m))return true
+      const now=Date.now()
+      deliver(code,[{packet:{type:'state',user},except:id}])
+      channel.queueLive(id,livePayload(user,now))
+      return true
+    },
+    moveProp(code,id,m){
+      const channel=channels.get(code)
+      if(!channel || !Number.isInteger(m.index) || m.index<0 || m.index>=4)return false
+      const user=channel.users.get(id)
+      if(!user || user.spectator)return false
+      if(m.index===1){
+        for(const u of channel.users.values())if(u.sitting)return false
+      }
+      const p=position(m)
+      const now=Date.now()
+      deliver(code,[{packet:{type:'prop',index:m.index,prop:p},except:id}])
+      channel.queueLive('p:'+m.index,{...p,by:id,seen:now,w:workerId})
+      return true
+    },
+    pulse(code,id){
+      const channel=channels.get(code)
+      if(!channel)return false
+      const user=channel.users.get(id)
+      if(!user)return false
+      const now=Date.now()
+      const prev=channel.live.get(id)
+      if(!prev || now-prev.seen>15000)channel.queueLive(id,livePayload(user,now))
+      return true
+    },
     async update(code,mutate){
-      let result
+      const channel=channels.get(code)
+      let result,committedRoom,committedEvents
       // Store exact JSON so Firebase never drops empty arrays from snapshots.
       // Use applyLocally=false to hide speculative changes during retries.
       await rooms.child(code).transaction(row=>{
         const room=row?.until>Date.now()?JSON.parse(row.payload):null
+        mergeLive(room,channel)
         const change=mutate(room)
         result=change.result
         if(!change.room)return
+        committedRoom=change.room
+        committedEvents=change.events
         let serial=row?.serial||0
         const log={...row?.log}
         if(change.events.length){
@@ -135,6 +269,19 @@ export async function firebaseStore(deliver,disconnect){
         }
         return {until:Date.now()+ttl,serial,payload:JSON.stringify(change.room),log}
       },undefined,false)
+      if(channel && committedRoom){
+        const active=new Set()
+        for(const entry of committedRoom.users){
+          active.add(entry.user.id)
+          channel.users.set(entry.user.id,entry.user)
+        }
+        for(const id of channel.users.keys())if(!active.has(id))channel.users.delete(id)
+        for(const {packet} of committedEvents||[]){
+          if(packet.type==='left')channel.clearLive(packet.id)
+          else if(packet.type==='state' && packet.user)channel.queueLive(packet.user.id,livePayload(packet.user,Date.now()))
+          else if(packet.type==='prop' && packet.index<4)channel.clearLive('p:'+packet.index)
+        }
+      }
       sweep().catch(error=>console.error('Firebase cleanup:',error.code||error.name))
       return result
     },

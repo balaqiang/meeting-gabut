@@ -6,6 +6,16 @@ const validIndex = (array,n)=>Number.isInteger(n)&&n>=0&&n<array.length
 const clampLimit = (n,min=2)=>Number.isInteger(n)?Math.min(LIMIT,Math.max(min,n)):LIMIT
 const starts=[0,-1.7,1.7,-3.3,3.3,-1.6,1.6,0,-3.2,3.2]
 
+export function applyState(user,m){
+  if(user.spectator||!validPosition(m))return false
+  if(!user.sitting)Object.assign(user,playerPosition(m,user.hold))
+  if(validIndex(gestures,m.pose))user.pose=m.pose
+  if(validIndex(costumes,m.color))user.color=m.color
+  if(validIndex([0,1,2],m.hair))user.hair=m.hair
+  if(typeof m.name==='string')user.name=guestName(m.name)||user.name
+  return true
+}
+
 function act(room,user,m,emit){
   const id=user.id
   const notice=message=>emit({type:'notice',message},{to:id})
@@ -81,12 +91,7 @@ function act(room,user,m,emit){
     if(isDownstairs(user.z))return notice('Naik ke panggung untuk menggunakan properti.')
     interact(m)
   }else if(m.type==='state' && validPosition(m)){
-    if(!user.sitting)Object.assign(user,playerPosition(m,user.hold))
-    if(validIndex(gestures,m.pose))user.pose=m.pose
-    if(validIndex(costumes,m.color))user.color=m.color
-    if(validIndex([0,1,2],m.hair))user.hair=m.hair
-    if(typeof m.name==='string')user.name=guestName(m.name)||user.name
-    emit({type:'state',user},{except:id})
+    if(applyState(user,m))emit({type:'state',user},{except:id})
   }else if(m.type==='limit' && Number.isInteger(m.limit)){
     const min=Math.max(2,room.users.length)
     room.limit=clampLimit(m.limit,min)

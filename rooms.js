@@ -85,6 +85,9 @@ export function attachRooms(server){
           const m=queue.shift()
           if(m?.type==='join')await join(db,m)
           else if(room){
+            if(m?.type==='state' && db.move?.(room,id,m))continue
+            if(m?.type==='prop' && m.live && db.moveProp?.(room,id,m))continue
+            if(m===null && db.pulse?.(room,id))continue
             const outcome=await db.update(room,r=>changeRoom(r,room,id,m?'message':'pulse',m))
             if(outcome==='missing')ws.close(1012)
           }
@@ -116,6 +119,7 @@ export function attachRooms(server){
       try{m=JSON.parse(data)}catch{return}
       if(!m?.type)return
       if(m.type==='state' && queue.at(-1)?.type==='state')queue[queue.length-1]={...queue.at(-1),...m}
+      else if(m.type==='prop' && queue.at(-1)?.type==='prop' && queue.at(-1).index===m.index && (queue.at(-1).live||m.live))queue[queue.length-1]=m
       else queue.push(m)
       run()
     })
